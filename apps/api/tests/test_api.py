@@ -107,6 +107,7 @@ def test_upload_and_parse_txt(client: TestClient) -> None:
     assert finalized.json()["visibility"] == "public"
     assert finalized.json()["work_id"]
     assert finalized.json()["edition_id"]
+    assert finalized.json()["stage"] == "ready_for_analysis"
 
     analysis = client.get(f"/api/v1/imports/{import_id}/analysis")
     assert analysis.status_code == 200
@@ -209,11 +210,16 @@ def test_import_list_omits_full_book_content(client: TestClient) -> None:
                     "number": 1,
                     "title": "第一章",
                     "characters": 2_000_000,
-                    "blocks": [{"type": "paragraph", "text": "字" * 2_000_000}],
+                    "blocks": [
+                        {"type": "paragraph", "text": "字" * 2_000_000},
+                        {"type": "heading", "text": "内部标题"},
+                        {"type": "paragraph", "text": "尾声"},
+                    ],
                 }
             ],
             structure_tree=[{"title": "第一章", "payload": "树" * 200_000}],
             structure_requires_review=True,
+            preview="预览" * 100_000,
         )
         session.add(book_import)
         session.commit()
@@ -224,12 +230,27 @@ def test_import_list_omits_full_book_content(client: TestClient) -> None:
     listed_item = next(item for item in listed.json() if item["id"] == import_id)
     assert "chapters" not in listed_item
     assert "structure_tree" not in listed_item
+    assert "preview" not in listed_item
     assert len(listed.content) < 100_000
 
     detail = client.get(f"/api/v1/imports/{import_id}")
     assert detail.status_code == 200
     assert detail.json()["chapters"][0]["blocks"][0]["text"].startswith("字")
     assert detail.json()["structure_tree"][0]["title"] == "第一章"
+    assert detail.json()["preview"].startswith("预览")
+
+    structure = client.get(f"/api/v1/imports/{import_id}/structure")
+    assert structure.status_code == 200
+    assert structure.json()["chapters"] == [
+        {
+            "number": 1,
+            "title": "第一章",
+            "structural_path": [],
+            "block_count": 3,
+            "headings": [{"block_index": 1, "title": "内部标题"}],
+        }
+    ]
+    assert len(structure.content) < 10_000
 
 
 def test_admin_route_requires_session() -> None:

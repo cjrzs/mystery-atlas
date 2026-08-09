@@ -1128,6 +1128,8 @@ kbd {
 }
 
 .structure-review-heading > svg { color: var(--red); flex: 0 0 auto; }
+.structure-review-heading > div { flex: 1; min-width: 0; }
+.structure-review-heading > .secondary-command { flex: 0 0 auto; }
 .structure-review-heading strong,
 .structure-review-heading span { display: block; }
 .structure-review-heading strong { font-size: 10px; }

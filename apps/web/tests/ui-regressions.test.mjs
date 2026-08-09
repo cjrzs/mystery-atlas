@@ -138,15 +138,40 @@ test("import history stays lightweight and ignores stale refresh responses", asy
   const importPage = await source("apps/web/src/app/library/import/page.tsx");
   const apiTypes = await source("apps/web/src/lib/api.ts");
 
-  assert.match(apiTypes, /type BookImportSummary = Omit<BookImport, "chapters" \| "structure_tree">/);
+  assert.match(apiTypes, /type BookImportSummary = Omit<BookImport, "chapters" \| "structure_tree" \| "preview">/);
+  assert.match(apiTypes, /export type BookImportStructure/);
   assert.match(importPage, /apiRequest<BookImportSummary\[]>\("\/imports"\)/);
   assert.match(importPage, /const requestId = \+\+refreshGeneration\.current/);
   assert.match(importPage, /if \(requestId !== refreshGeneration\.current\) return/);
   assert.doesNotMatch(importPage, /setInterval/);
   assert.match(
     importPage,
-    /apiRequest<BookImport>\(`\/imports\/\$\{item\.id\}`\)/,
+    /apiRequest<BookImportStructure>\(`\/imports\/\$\{item\.id\}\/structure`\)/,
   );
+  assert.doesNotMatch(
+    importPage,
+    /useEffect\(\(\) => \{\s*if \(!item\.structure_requires_review\)/,
+  );
+});
+
+test("successful upload and archive confirmation update the visible stage immediately", async () => {
+  const importPage = await source("apps/web/src/app/library/import/page.tsx");
+  const uploadHandler = importPage.slice(
+    importPage.indexOf("const upload = async"),
+    importPage.indexOf("if (loading)"),
+  );
+  const finalizeHandler = importPage.slice(
+    importPage.indexOf("const finalize = async"),
+    importPage.indexOf("return (", importPage.indexOf("const finalize = async")),
+  );
+
+  assert.doesNotMatch(uploadHandler, /await refreshImports\(\)/);
+  assert.match(uploadHandler, /applyImport\(created\)/);
+  assert.match(finalizeHandler, /const finalized = await apiRequest<BookImport>/);
+  assert.match(finalizeHandler, /onChanged\(finalized\)/);
+  assert.doesNotMatch(finalizeHandler, /await onChanged\(\)/);
+  assert.match(importPage, /上传与入库进度/);
+  assert.match(importPage, /已进入档案库/);
 });
 
 test("workbench analysis consoles use the selected book instead of demo fixtures", async () => {

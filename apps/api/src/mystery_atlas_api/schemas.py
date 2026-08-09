@@ -61,13 +61,32 @@ class BookImportSummaryResponse(BaseModel):
     structure_confidence: str = "low"
     structure_warnings: list[str] = Field(default_factory=list)
     structure_requires_review: bool = False
-    preview: str
     error: str | None
 
 
 class BookImportResponse(BookImportSummaryResponse):
     chapters: list[dict]
     structure_tree: list[dict] = Field(default_factory=list)
+    preview: str
+
+
+class BookImportStructureHeadingResponse(BaseModel):
+    block_index: int
+    title: str
+
+
+class BookImportStructureChapterResponse(BaseModel):
+    number: int
+    title: str
+    structural_path: list[str] = Field(default_factory=list)
+    block_count: int
+    headings: list[BookImportStructureHeadingResponse] = Field(default_factory=list)
+
+
+class BookImportStructureResponse(BaseModel):
+    id: str
+    structure_version: str | None = None
+    chapters: list[BookImportStructureChapterResponse]
 
 
 class WorkSummary(BaseModel):

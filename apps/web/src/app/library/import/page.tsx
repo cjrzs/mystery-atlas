@@ -18,7 +18,13 @@ import {
 } from "lucide-react";
 import { AppHeader } from "@/components/app-header";
 import { useAuth } from "@/components/auth-provider";
-import { ApiError, apiRequest, type BookImport, type BookImportSummary } from "@/lib/api";
+import {
+  ApiError,
+  apiRequest,
+  type BookImport,
+  type BookImportStructure,
+  type BookImportSummary,
+} from "@/lib/api";
 
 const stageNames: Record<string, string> = {
   waiting: "等待解析",
@@ -49,9 +55,9 @@ type StructureDraft = {
   segments: StructureSegment[];
 };
 
-function structureDrafts(item: BookImport): StructureDraft[] {
-  return item.chapters.flatMap((chapter) => {
-    const blockCount = chapter.blocks?.length ?? 0;
+function structureDrafts(chapters: BookImportStructure["chapters"]): StructureDraft[] {
+  return chapters.flatMap((chapter) => {
+    const blockCount = chapter.block_count;
     if (blockCount === 0) return [];
     return [{
       title: chapter.title,
@@ -75,6 +81,12 @@ export default function ImportPage() {
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState("");
+
+  const applyImport = useCallback((updated: BookImportSummary) => {
+    refreshGeneration.current += 1;
+    optimisticImports.current.set(updated.id, updated);
+    setImports((current) => [updated, ...current.filter((item) => item.id !== updated.id)]);
+  }, []);
 
   const refreshImports = useCallback(async () => {
     if (!user) return;
@@ -117,6 +129,11 @@ export default function ImportPage() {
     };
   }, [imports, refreshImports]);
 
+  const handleImportChanged = useCallback((updated: BookImportSummary) => {
+    applyImport(updated);
+    void refreshImports();
+  }, [applyImport, refreshImports]);
+
   const chooseFile = (file?: File) => {
     if (!file) return;
     if (!/\.(epub|txt|pdf)$/i.test(file.name)) {
@@ -142,11 +159,10 @@ export default function ImportPage() {
     body.append("file", selectedFile);
     try {
       const created = await apiRequest<BookImport>("/imports", { method: "POST", body });
-      optimisticImports.current.set(created.id, created);
-      setImports((current) => [created, ...current.filter((item) => item.id !== created.id)]);
+      applyImport(created);
       setSelectedFile(null);
       if (fileInput.current) fileInput.current.value = "";
-      await refreshImports();
+      void refreshImports();
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "上传失败，请稍后重试");
     } finally {
@@ -173,7 +189,7 @@ export default function ImportPage() {
 
         <section className="import-workspace">
           <div className="upload-panel">
-            <div className="section-title"><Upload size={17} /><div><strong>第一步：选择文件</strong><span>EPUB / TXT / PDF，最大 50 MB</span></div></div>
+            <div className="section-title"><Upload size={17} /><div><strong>上传新书</strong><span>EPUB / TXT / PDF，最大 50 MB</span></div></div>
             <input ref={fileInput} className="visually-hidden" accept=".epub,.txt,.pdf" onChange={handleFileInput} type="file" />
             <div className={dragging ? "file-dropzone dragging" : "file-dropzone"} onDragEnter={(event) => { event.preventDefault(); setDragging(true); }} onDragOver={(event) => event.preventDefault()} onDragLeave={() => setDragging(false)} onDrop={handleDrop}>
               <BookOpenText size={28} /><strong>拖入小说文件</strong><span>系统会结合封面、序章或目录预解析书籍信息</span><button className="secondary-command" onClick={() => fileInput.current?.click()} type="button"><FileText size={15} />选择文件</button>
@@ -184,8 +200,8 @@ export default function ImportPage() {
           </div>
 
           <div className="import-history">
-            <div className="section-title"><BookCheck size={17} /><div><strong>第二步：选择入库类型</strong><span>{imports.length} 条上传记录</span></div></div>
-            {imports.length === 0 ? <div className="empty-imports"><BookOpenText size={24} /><p>还没有上传记录</p></div> : <div className="import-list">{imports.map((item) => <ImportRecord key={`${item.id}:${item.stage}`} item={item} onChanged={refreshImports} />)}</div>}
+            <div className="section-title"><BookCheck size={17} /><div><strong>上传与入库进度</strong><span>{imports.length} 条上传记录</span></div></div>
+            {imports.length === 0 ? <div className="empty-imports"><BookOpenText size={24} /><p>还没有上传记录</p></div> : <div className="import-list">{imports.map((item) => <ImportRecord key={`${item.id}:${item.stage}`} item={item} onChanged={handleImportChanged} />)}</div>}
           </div>
         </section>
       </main>
@@ -193,32 +209,37 @@ export default function ImportPage() {
   );
 }
 
-function ImportRecord({ item, onChanged }: { item: BookImportSummary; onChanged: () => Promise<void> }) {
+function ImportRecord({ item, onChanged }: { item: BookImportSummary; onChanged: (updated: BookImportSummary) => void }) {
   const active = item.status === "queued" || item.status === "parsing";
   const awaiting = item.status === "completed" && !item.work_id && !item.structure_requires_review;
   const [visibility, setVisibility] = useState<"private" | "public" | null>(null);
   const [saving, setSaving] = useState(false);
   const [savingStructure, setSavingStructure] = useState(false);
-  const [structureDetail, setStructureDetail] = useState<BookImport | null>(null);
+  const [structureExpanded, setStructureExpanded] = useState(false);
+  const [loadingStructure, setLoadingStructure] = useState(false);
+  const [structureDetail, setStructureDetail] = useState<BookImportStructure | null>(null);
   const [drafts, setDrafts] = useState<StructureDraft[]>([]);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    if (!item.structure_requires_review) return;
-    let active = true;
-    apiRequest<BookImport>(`/imports/${item.id}`)
-      .then((detail) => {
-        if (!active) return;
-        setStructureDetail(detail);
-        setDrafts(structureDrafts(detail));
-      })
-      .catch((caught: unknown) => {
-        if (active && !(caught instanceof ApiError && caught.status === 401)) {
-          setError(caught instanceof ApiError ? caught.message : "无法读取章节结构");
-        }
-      });
-    return () => { active = false; };
-  }, [item.id, item.structure_requires_review]);
+  const loadStructure = async () => {
+    if (structureExpanded) {
+      setStructureExpanded(false);
+      return;
+    }
+    setStructureExpanded(true);
+    if (structureDetail) return;
+    setLoadingStructure(true);
+    setError("");
+    try {
+      const detail = await apiRequest<BookImportStructure>(`/imports/${item.id}/structure`);
+      setStructureDetail(detail);
+      setDrafts(structureDrafts(detail.chapters));
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : "无法读取章节结构");
+    } finally {
+      setLoadingStructure(false);
+    }
+  };
 
   const updateDraft = (index: number, patch: Partial<StructureDraft>) => {
     setDrafts((current) => current.map((draft, draftIndex) => (
@@ -262,11 +283,11 @@ function ImportRecord({ item, onChanged }: { item: BookImportSummary; onChanged:
     setSavingStructure(true);
     setError("");
     try {
-      await apiRequest<BookImport>(`/imports/${item.id}/structure`, {
+      const updated = await apiRequest<BookImport>(`/imports/${item.id}/structure`, {
         method: "PUT",
         body: JSON.stringify({ chapters: drafts }),
       });
-      await onChanged();
+      onChanged(updated);
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "无法保存章节结构");
     } finally {
@@ -282,14 +303,14 @@ function ImportRecord({ item, onChanged }: { item: BookImportSummary; onChanged:
     setSaving(true);
     setError("");
     try {
-      await apiRequest<BookImport>(`/imports/${item.id}/finalize`, {
+      const finalized = await apiRequest<BookImport>(`/imports/${item.id}/finalize`, {
         method: "POST",
         body: JSON.stringify({
           visibility,
           rights_confirmed: visibility === "public",
         }),
       });
-      await onChanged();
+      onChanged(finalized);
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "无法完成入库");
     } finally {
@@ -306,33 +327,32 @@ function ImportRecord({ item, onChanged }: { item: BookImportSummary; onChanged:
         <div className="structure-review-heading">
           <AlertCircle size={16} />
           <div><strong>请复核章节结构</strong><span>系统发现异常偏长章节。可改名和层级、合并相邻章节，或从内部标题处分拆；保存时会校验正文不丢失、不重复。</span></div>
+          <button className="secondary-command" disabled={loadingStructure} onClick={() => void loadStructure()} type="button">{loadingStructure ? "正在读取" : structureExpanded ? "收起复核" : "复核章节结构"}</button>
         </div>
         {item.structure_warnings.length > 0 && <ul>{item.structure_warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
-        {!structureDetail && !error && <p><LoaderCircle className="spin" size={14} />正在读取章节结构</p>}
-        {structureDetail && <div className="structure-chapter-list">
+        {structureExpanded && loadingStructure && <p><LoaderCircle className="spin" size={14} />正在读取章节结构</p>}
+        {structureExpanded && structureDetail && <div className="structure-chapter-list">
           {drafts.map((draft, index) => {
             const segment = draft.segments.length === 1 ? draft.segments[0] : null;
             const source = segment
               ? structureDetail.chapters.find((chapter) => chapter.number === segment.source_number)
               : null;
-            const headings = (source?.blocks ?? []).flatMap((block, blockIndex) => (
-              block.type === "heading" && segment && blockIndex > segment.start_block && blockIndex < segment.end_block
-                ? [{ blockIndex, title: block.text || `章节 ${index + 2}` }]
-                : []
-            ));
+            const headings = source && segment
+              ? source.headings.filter((heading) => heading.block_index > segment.start_block && heading.block_index < segment.end_block)
+              : [];
             return <div className="structure-chapter-row" key={`${draft.segments.map((part) => `${part.source_number}:${part.start_block}-${part.end_block}`).join("+")}:${index}`}>
               <span>{index + 1}</span>
               <label>章节名<input value={draft.title} onChange={(event) => updateDraft(index, { title: event.target.value })} /></label>
               <label>上级层级<input placeholder="例如：第一部 / 第一卷" value={draft.parent_path.join(" / ")} onChange={(event) => updateDraft(index, { parent_path: event.target.value.split("/").map((part) => part.trim()).filter(Boolean) })} /></label>
               <div className="structure-chapter-actions">
                 {index > 0 && <button onClick={() => mergeWithPrevious(index)} type="button">并入上一章</button>}
-                {headings.map((heading) => <button key={heading.blockIndex} onClick={() => splitAtHeading(index, heading.blockIndex, heading.title)} type="button">从“{heading.title}”处分拆</button>)}
+                {headings.map((heading) => <button key={heading.block_index} onClick={() => splitAtHeading(index, heading.block_index, heading.title)} type="button">从“{heading.title}”处分拆</button>)}
               </div>
             </div>;
           })}
         </div>}
         {error && <p className="form-error"><AlertCircle size={14} />{error}</p>}
-        {structureDetail && <button className="primary-command" disabled={drafts.length === 0 || savingStructure} onClick={() => void saveStructure()} type="button">{savingStructure ? <LoaderCircle className="spin" size={15} /> : <BookCheck size={15} />}{savingStructure ? "正在保存" : "保存结构并继续"}</button>}
+        {structureExpanded && structureDetail && <button className="primary-command" disabled={drafts.length === 0 || savingStructure} onClick={() => void saveStructure()} type="button">{savingStructure ? <LoaderCircle className="spin" size={15} /> : <BookCheck size={15} />}{savingStructure ? "正在保存" : "保存结构并继续"}</button>}
       </div>}
       {awaiting && <div className="archive-confirmation">
         <div className="metadata-preview">

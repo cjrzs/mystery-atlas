@@ -46,7 +46,19 @@ export type BookImport = {
   error: string | null;
 };
 
-export type BookImportSummary = Omit<BookImport, "chapters" | "structure_tree">;
+export type BookImportSummary = Omit<BookImport, "chapters" | "structure_tree" | "preview">;
+
+export type BookImportStructure = {
+  id: string;
+  structure_version: string | null;
+  chapters: {
+    number: number;
+    title: string;
+    structural_path: string[];
+    block_count: number;
+    headings: { block_index: number; title: string }[];
+  }[];
+};
 
 export type ArchiveWork = {
   id: string | null;

@@ -29,6 +29,7 @@ from ..parsers import parse_book
 from ..schemas import (
     AnalysisJobDetailResponse,
     BookImportResponse,
+    BookImportStructureResponse,
     BookImportSummaryResponse,
     FinalizeImportRequest,
     ReviewBookStructureRequest,
@@ -419,7 +420,6 @@ def list_imports(
                     BookImport.structure_confidence,
                     BookImport.structure_warnings,
                     BookImport.structure_requires_review,
-                    BookImport.preview,
                     BookImport.error,
                 )
             )
@@ -427,6 +427,43 @@ def list_imports(
             .order_by(BookImport.created_at.desc())
         )
     )
+
+
+@router.get("/{import_id}/structure", response_model=BookImportStructureResponse)
+def get_import_structure(
+    import_id: str,
+    user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+) -> dict:
+    book_import = session.get(BookImport, import_id)
+    if book_import is None or book_import.user_id != user.id:
+        raise HTTPException(status_code=404, detail="导入记录不存在")
+
+    chapters = []
+    for chapter in book_import.chapters:
+        blocks = chapter.get("blocks") or []
+        chapter_number = int(chapter.get("number") or len(chapters) + 1)
+        chapters.append(
+            {
+                "number": chapter_number,
+                "title": str(chapter.get("title") or f"章节 {chapter_number}"),
+                "structural_path": chapter.get("structural_path") or [],
+                "block_count": len(blocks),
+                "headings": [
+                    {
+                        "block_index": block_index,
+                        "title": str(block.get("text") or f"章节 {chapter_number}"),
+                    }
+                    for block_index, block in enumerate(blocks)
+                    if block.get("type") == "heading"
+                ],
+            }
+        )
+    return {
+        "id": book_import.id,
+        "structure_version": book_import.structure_version,
+        "chapters": chapters,
+    }
 
 
 @router.get("/{import_id}", response_model=BookImportResponse)
