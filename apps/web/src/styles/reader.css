@@ -1,0 +1,152 @@
+/* 阅读器专属护眼主题与语义正文排版 */
+
+.reader-surface {
+  --reader-bg: #faf8f4;
+  --reader-chrome: #f3efe6;
+  --reader-border: #dfd8ca;
+  --reader-ink: #1f2429;
+  --reader-muted: #656c75;
+  --reader-accent: #1d6a62;
+  --reader-quote-bg: #f1ece2;
+  background-color: var(--reader-bg);
+  color: var(--reader-ink);
+}
+
+.reader-surface[data-theme="sepia"] {
+  --reader-bg: #f5eee2;
+  --reader-chrome: #ede4d4;
+  --reader-border: #d9ccb6;
+  --reader-ink: #2c241b;
+  --reader-muted: #706252;
+  --reader-accent: #1d6a62;
+  --reader-quote-bg: #ebe1cf;
+}
+
+.reader-surface[data-theme="dark"] {
+  --reader-bg: #1a1917;
+  --reader-chrome: #23211e;
+  --reader-border: #34302b;
+  --reader-ink: #e5dfd5;
+  --reader-muted: #9e9689;
+  --reader-accent: #4ca99e;
+  --reader-quote-bg: #252320;
+}
+
+.reader-copy {
+  --reader-font-size: 17px;
+  --reader-line-height: 1.9;
+  --reader-content-width: 720px;
+  font-family: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "STSong", Georgia, serif;
+  color: var(--reader-ink);
+  overflow-y: auto;
+  scroll-behavior: smooth;
+}
+
+.reader-copy > :not(h1) {
+  max-width: var(--reader-content-width);
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.reader-copy > h1 {
+  max-width: none;
+  width: 100%;
+  margin: 0 0 1.4rem;
+  padding-bottom: 0.9rem;
+  border-bottom: 1px solid var(--reader-border);
+  font-size: clamp(1.35rem, 2vw, 1.7rem);
+  font-weight: 700;
+  line-height: 1.38;
+  letter-spacing: 0.01em;
+  color: var(--reader-ink);
+}
+
+.reader-copy p {
+  font-size: var(--reader-font-size);
+  line-height: var(--reader-line-height);
+  margin: 0 0 0.95em;
+  text-align: justify;
+  word-break: break-word;
+}
+
+.reader-copy.lang-zh p {
+  text-indent: 2em;
+}
+
+.reader-copy.lang-en p {
+  text-indent: 0;
+  font-family: Georgia, "Times New Roman", serif;
+}
+
+.reader-copy .reader-subheading {
+  font-size: calc(var(--reader-font-size) * 1.15);
+  font-weight: 700;
+  line-height: 1.45;
+  margin: 1.7em auto 0.8em;
+  color: var(--reader-ink);
+}
+
+.reader-copy blockquote {
+  margin: 1.25em auto;
+  padding: 0.85em 1.15em;
+  border-left: 3px solid var(--reader-accent);
+  background: var(--reader-quote-bg);
+  border-radius: 0 6px 6px 0;
+  font-size: calc(var(--reader-font-size) * 0.94);
+  line-height: var(--reader-line-height);
+  color: var(--reader-ink);
+  text-indent: 0;
+}
+
+.reader-copy pre {
+  margin: 1.25em auto;
+  padding: 0.9em 1.1em;
+  border: 1px solid var(--reader-border);
+  background: var(--reader-quote-bg);
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: calc(var(--reader-font-size) * 0.88);
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+
+.reader-copy .reader-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  margin: 1.8em auto;
+  color: var(--reader-muted);
+  font-size: 0.85rem;
+  letter-spacing: 0.35em;
+}
+
+.reader-copy .reader-divider::before,
+.reader-copy .reader-divider::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  max-width: 96px;
+  background: var(--reader-border);
+}
+
+.reader-copy .reader-figure {
+  margin: 1.5em auto;
+  text-align: center;
+}
+
+.reader-copy .reader-figure img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  border: 1px solid var(--reader-border);
+  margin: 0 auto;
+}
+
+.reader-copy .reader-figure figcaption {
+  margin-top: 0.55em;
+  font-size: 0.82rem;
+  color: var(--reader-muted);
+  font-family: var(--font-sans);
+}

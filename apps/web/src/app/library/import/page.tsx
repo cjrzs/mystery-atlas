@@ -1,16 +1,26 @@
 "use client";
 
 import Link from "next/link";
-import { ChangeEvent, DragEvent, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ChangeEvent,
+  type DragEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   AlertCircle,
   BookCheck,
   BookOpenText,
+  CheckCircle2,
   FileText,
+  GitMerge,
   LoaderCircle,
   LockKeyhole,
   LogIn,
   RotateCw,
+  Scissors,
   Sparkles,
   Upload,
   Users,
@@ -18,24 +28,13 @@ import {
 } from "lucide-react";
 import { AppHeader } from "@/components/app-header";
 import { useAuth } from "@/components/auth-provider";
+import { Badge, type BadgeTone } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { EmptyState, Skeleton } from "@/components/ui/empty-state";
+import { useToast } from "@/components/ui/toast";
 import { ApiError, apiRequest, type BookImport } from "@/lib/api";
-
-const stageNames: Record<string, string> = {
-  waiting: "等待解析",
-  extracting_text: "提取正文",
-  detecting_chapters: "识别章节",
-  detecting_metadata: "AI 预解析档案信息",
-  detecting_tags: "AI 预解析档案信息",
-  awaiting_confirmation: "等待选择入库类型",
-  structure_review_required: "需要复核章节结构",
-  ready_for_analysis: "已进入档案库",
-  failed: "解析失败",
-};
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
+import { cn } from "@/lib/cn";
+import { formatBytes, IMPORT_STAGE_LABELS, labelOf } from "@/lib/labels";
 
 type StructureSegment = {
   source_number: number;
@@ -53,20 +52,33 @@ function structureDrafts(item: BookImport): StructureDraft[] {
   return item.chapters.flatMap((chapter) => {
     const blockCount = chapter.blocks?.length ?? 0;
     if (blockCount === 0) return [];
-    return [{
-      title: chapter.title,
-      parent_path: (chapter.structural_path ?? []).slice(0, -1),
-      segments: [{
-        source_number: chapter.number,
-        start_block: 0,
-        end_block: blockCount,
-      }],
-    }];
+    return [
+      {
+        title: chapter.title,
+        parent_path: (chapter.structural_path ?? []).slice(0, -1),
+        segments: [
+          {
+            source_number: chapter.number,
+            start_block: 0,
+            end_block: blockCount,
+          },
+        ],
+      },
+    ];
   });
+}
+
+function importBadgeTone(item: BookImport): BadgeTone {
+  if (item.status === "failed") return "crimson";
+  if (item.work_id) return "teal";
+  if (item.structure_requires_review) return "amber";
+  if (item.status === "completed") return "indigo";
+  return "amber";
 }
 
 export default function ImportPage() {
   const { user, loading } = useAuth();
+  const toast = useToast();
   const fileInput = useRef<HTMLInputElement>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [imports, setImports] = useState<BookImport[]>([]);
@@ -80,7 +92,9 @@ export default function ImportPage() {
       setImports(await apiRequest<BookImport[]>("/imports"));
     } catch (caught) {
       if (!(caught instanceof ApiError && caught.status === 401)) {
-        setError(caught instanceof ApiError ? caught.message : "读取上传记录失败");
+        setError(
+          caught instanceof ApiError ? caught.message : "读取上传记录失败",
+        );
       }
     }
   }, [user]);
@@ -89,18 +103,34 @@ export default function ImportPage() {
     if (!user) return;
     let active = true;
     apiRequest<BookImport[]>("/imports")
-      .then((items) => { if (active) setImports(items); })
+      .then((items) => {
+        if (active) setImports(items);
+      })
       .catch((caught: unknown) => {
         if (active && !(caught instanceof ApiError && caught.status === 401)) {
-          setError(caught instanceof ApiError ? caught.message : "读取上传记录失败");
+          setError(
+            caught instanceof ApiError ? caught.message : "读取上传记录失败",
+          );
         }
       });
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [user]);
 
   useEffect(() => {
-    if (!imports.some((item) => item.status === "queued" || item.status === "parsing")) return;
-    const timer = window.setInterval(() => void refreshImports(), 1500);
+    if (
+      !imports.some(
+        (item) => item.status === "queued" || item.status === "parsing",
+      )
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refreshImports();
+      }
+    }, 1800);
     return () => window.clearInterval(timer);
   }, [imports, refreshImports]);
 
@@ -114,7 +144,9 @@ export default function ImportPage() {
     setError("");
   };
 
-  const handleFileInput = (event: ChangeEvent<HTMLInputElement>) => chooseFile(event.target.files?.[0]);
+  const handleFileInput = (event: ChangeEvent<HTMLInputElement>) =>
+    chooseFile(event.target.files?.[0]);
+
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     setDragging(false);
@@ -128,50 +160,230 @@ export default function ImportPage() {
     const body = new FormData();
     body.append("file", selectedFile);
     try {
-      const created = await apiRequest<BookImport>("/imports", { method: "POST", body });
-      setImports((current) => [created, ...current.filter((item) => item.id !== created.id)]);
+      const created = await apiRequest<BookImport>("/imports", {
+        method: "POST",
+        body,
+      });
+      setImports((current) => [
+        created,
+        ...current.filter((item) => item.id !== created.id),
+      ]);
       setSelectedFile(null);
       if (fileInput.current) fileInput.current.value = "";
+      toast.push("文件已上传，正在自动解析章节与书籍信息", "success");
       await refreshImports();
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : "上传失败，请稍后重试");
+      setError(
+        caught instanceof ApiError ? caught.message : "上传失败，请稍后重试",
+      );
     } finally {
       setUploading(false);
     }
   };
 
   if (loading) {
-    return <div className="site-shell"><AppHeader /><main className="access-gate"><span className="account-loading" /><p>正在读取档案</p></main></div>;
+    return (
+      <div className="min-h-screen bg-paper">
+        <AppHeader />
+        <main className="mx-auto max-w-5xl px-4 py-10 space-y-4">
+          <Skeleton className="h-24 w-full rounded-2xl" />
+          <Skeleton className="h-64 w-full rounded-2xl" />
+        </main>
+      </div>
+    );
   }
 
   if (!user) {
-    return <div className="site-shell"><AppHeader /><main className="access-gate"><LogIn size={24} /><h1>登录后上传书籍</h1><p>私人文件只属于你的账户；公开文件会进入公共档案。</p><Link className="primary-command" href="/login?next=/library/import">登录或注册</Link></main></div>;
+    return (
+      <div className="min-h-screen bg-paper">
+        <AppHeader />
+        <main className="mx-auto max-w-xl px-4 py-16">
+          <EmptyState
+            icon={<LogIn size={22} />}
+            title="登录后上传书籍"
+            description="私人文件仅你本人可见；公开文件经查重后直接进入公共档案库，由你负责维护。"
+            action={
+              <Link href="/login?next=/library/import">
+                <Button variant="primary">
+                  <LogIn size={15} />
+                  <span>登录或注册</span>
+                </Button>
+              </Link>
+            }
+          />
+        </main>
+      </div>
+    );
   }
 
   return (
-    <div className="site-shell">
+    <div className="min-h-screen bg-paper">
       <AppHeader />
-      <main className="library-page">
-        <header className="library-heading">
-          <div><p className="eyebrow">ARCHIVE IMPORT</p><h1>上传书籍</h1><p>{user.display_name} · AI 先预解析书籍信息，你只需要选择入库类型</p></div>
-          <button className="secondary-command" onClick={() => void refreshImports()} type="button"><RotateCw size={15} />刷新</button>
+      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8 space-y-6">
+        <header className="flex flex-col gap-4 rounded-2xl border border-line bg-surface p-5 sm:flex-row sm:items-end sm:justify-between sm:p-7">
+          <div>
+            <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-teal-archive font-semibold">
+              Archive Import
+            </p>
+            <h1 className="mt-1.5 font-serif text-2xl sm:text-3xl font-bold text-ink">
+              上传与入库书籍
+            </h1>
+            <p className="mt-1.5 text-sm text-ink-muted">
+              {user.display_name} · 系统结合封面、序章或目录自动预解析书籍信息，你只需选择私人或公共入库。
+            </p>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void refreshImports()}
+          >
+            <RotateCw size={14} />
+            <span>刷新进度</span>
+          </Button>
         </header>
 
-        <section className="import-workspace">
-          <div className="upload-panel">
-            <div className="section-title"><Upload size={17} /><div><strong>第一步：选择文件</strong><span>EPUB / TXT / PDF，最大 50 MB</span></div></div>
-            <input ref={fileInput} className="visually-hidden" accept=".epub,.txt,.pdf" onChange={handleFileInput} type="file" />
-            <div className={dragging ? "file-dropzone dragging" : "file-dropzone"} onDragEnter={(event) => { event.preventDefault(); setDragging(true); }} onDragOver={(event) => event.preventDefault()} onDragLeave={() => setDragging(false)} onDrop={handleDrop}>
-              <BookOpenText size={28} /><strong>拖入小说文件</strong><span>系统会结合封面、序章或目录预解析书籍信息</span><button className="secondary-command" onClick={() => fileInput.current?.click()} type="button"><FileText size={15} />选择文件</button>
+        <section className="grid grid-cols-1 gap-6 lg:grid-cols-[380px_minmax(0,1fr)] items-start">
+          {/* 第一步：上传区 */}
+          <div className="rounded-2xl border border-line bg-surface p-5 space-y-4 lg:sticky lg:top-20">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-teal-soft font-mono text-xs font-bold text-teal-archive">
+                01
+              </span>
+              <div>
+                <h2 className="text-sm font-bold text-ink">选择电子书文件</h2>
+                <p className="text-xs text-ink-muted">
+                  支持 EPUB / TXT / 文本型 PDF，单文件最大 50 MB
+                </p>
+              </div>
             </div>
-            {selectedFile && <div className="selected-file"><FileText size={18} /><div><strong>{selectedFile.name}</strong><span>{formatBytes(selectedFile.size)}</span></div><button className="icon-button compact" onClick={() => setSelectedFile(null)} type="button" title="移除文件"><X size={16} /></button></div>}
-            {error && <p className="form-error" role="alert"><AlertCircle size={15} />{error}</p>}
-            <button className="primary-command upload-command" disabled={!selectedFile || uploading} onClick={() => void upload()} type="button">{uploading ? <LoaderCircle className="spin" size={16} /> : <Upload size={16} />}{uploading ? "正在上传" : "上传并提取信息"}</button>
+
+            <input
+              ref={fileInput}
+              className="sr-only"
+              accept=".epub,.txt,.pdf"
+              onChange={handleFileInput}
+              type="file"
+            />
+
+            <div
+              onDragEnter={(event) => {
+                event.preventDefault();
+                setDragging(true);
+              }}
+              onDragOver={(event) => event.preventDefault()}
+              onDragLeave={() => setDragging(false)}
+              onDrop={handleDrop}
+              className={cn(
+                "flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-5 py-9 text-center transition-colors",
+                dragging
+                  ? "border-teal-archive bg-teal-soft/45"
+                  : "border-line-strong bg-paper/70 hover:border-teal-archive/60",
+              )}
+            >
+              <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-line bg-surface text-teal-archive">
+                <BookOpenText size={22} />
+              </div>
+              <strong className="font-serif text-base font-bold text-ink">
+                拖入推理小说文件
+              </strong>
+              <span className="mt-1 text-xs text-ink-muted">
+                系统将结合封面、序章或目录预解析书名、作者与标签
+              </span>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="mt-4"
+                onClick={() => fileInput.current?.click()}
+              >
+                <FileText size={14} />
+                <span>浏览本地文件</span>
+              </Button>
+            </div>
+
+            {selectedFile && (
+              <div className="flex items-center gap-3 rounded-xl border border-teal-archive/30 bg-teal-soft/40 px-3.5 py-2.5">
+                <FileText size={18} className="shrink-0 text-teal-archive" />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs font-semibold text-ink">
+                    {selectedFile.name}
+                  </div>
+                  <div className="font-mono text-[11px] text-ink-muted">
+                    {formatBytes(selectedFile.size)}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  title="移除文件"
+                  aria-label="移除文件"
+                  onClick={() => setSelectedFile(null)}
+                  className="rounded p-1 text-ink-muted hover:bg-surface hover:text-ink cursor-pointer"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            )}
+
+            {error && (
+              <p
+                role="alert"
+                className="flex items-center gap-2 rounded-lg border border-crimson/30 bg-crimson-soft px-3 py-2 text-xs text-crimson"
+              >
+                <AlertCircle size={14} className="shrink-0" />
+                <span>{error}</span>
+              </p>
+            )}
+
+            <Button
+              variant="primary"
+              size="lg"
+              className="w-full"
+              disabled={!selectedFile || uploading}
+              onClick={() => void upload()}
+            >
+              {uploading ? (
+                <LoaderCircle size={16} className="animate-spin" />
+              ) : (
+                <Upload size={16} />
+              )}
+              <span>{uploading ? "正在上传并提取…" : "上传并预解析信息"}</span>
+            </Button>
           </div>
 
-          <div className="import-history">
-            <div className="section-title"><BookCheck size={17} /><div><strong>第二步：选择入库类型</strong><span>{imports.length} 条上传记录</span></div></div>
-            {imports.length === 0 ? <div className="empty-imports"><BookOpenText size={24} /><p>还没有上传记录</p></div> : <div className="import-list">{imports.map((item) => <ImportRecord key={`${item.id}:${item.stage}`} item={item} onChanged={refreshImports} />)}</div>}
+          {/* 第二步：记录、结构审校与入库确认 */}
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-paper-muted font-mono text-xs font-bold text-ink">
+                  02
+                </span>
+                <div>
+                  <h2 className="text-sm font-bold text-ink">
+                    确认入库与解析队列
+                  </h2>
+                  <p className="text-xs text-ink-muted">
+                    共 {imports.length} 条上传记录
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {imports.length === 0 ? (
+              <EmptyState
+                icon={<BookCheck size={20} />}
+                title="还没有上传记录"
+                description="在左侧选择一本电子书后，解析进度、AI 预解析信息与入库选项会出现在这里。"
+              />
+            ) : (
+              <div className="space-y-4">
+                {imports.map((item) => (
+                  <ImportRecord
+                    key={`${item.id}:${item.stage}`}
+                    item={item}
+                    onChanged={refreshImports}
+                  />
+                ))}
+              </div>
+            )}
           </div>
         </section>
       </main>
@@ -179,51 +391,78 @@ export default function ImportPage() {
   );
 }
 
-function ImportRecord({ item, onChanged }: { item: BookImport; onChanged: () => Promise<void> }) {
+function ImportRecord({
+  item,
+  onChanged,
+}: {
+  item: BookImport;
+  onChanged: () => Promise<void>;
+}) {
+  const toast = useToast();
   const active = item.status === "queued" || item.status === "parsing";
-  const awaiting = item.status === "completed" && !item.work_id && !item.structure_requires_review;
-  const [visibility, setVisibility] = useState<"private" | "public" | null>(null);
+  const awaiting =
+    item.status === "completed" &&
+    !item.work_id &&
+    !item.structure_requires_review;
+  const [visibility, setVisibility] = useState<"private" | "public" | null>(
+    null,
+  );
   const [saving, setSaving] = useState(false);
   const [savingStructure, setSavingStructure] = useState(false);
-  const [drafts, setDrafts] = useState<StructureDraft[]>(() => structureDrafts(item));
+  const [drafts, setDrafts] = useState<StructureDraft[]>(() =>
+    structureDrafts(item),
+  );
   const [error, setError] = useState("");
 
   const updateDraft = (index: number, patch: Partial<StructureDraft>) => {
-    setDrafts((current) => current.map((draft, draftIndex) => (
-      draftIndex === index ? { ...draft, ...patch } : draft
-    )));
+    setDrafts((current) =>
+      current.map((draft, draftIndex) =>
+        draftIndex === index ? { ...draft, ...patch } : draft,
+      ),
+    );
   };
 
   const mergeWithPrevious = (index: number) => {
     if (index === 0) return;
-    setDrafts((current) => current.flatMap((draft, draftIndex) => {
-      if (draftIndex === index - 1) {
-        return [{
-          ...draft,
-          segments: [...draft.segments, ...current[index].segments],
-        }];
-      }
-      return draftIndex === index ? [] : [draft];
-    }));
+    setDrafts((current) =>
+      current.flatMap((draft, draftIndex) => {
+        if (draftIndex === index - 1) {
+          return [
+            {
+              ...draft,
+              segments: [...draft.segments, ...current[index].segments],
+            },
+          ];
+        }
+        return draftIndex === index ? [] : [draft];
+      }),
+    );
   };
 
   const splitAtHeading = (index: number, blockIndex: number, title: string) => {
-    setDrafts((current) => current.flatMap((draft, draftIndex) => {
-      if (draftIndex !== index || draft.segments.length !== 1) return [draft];
-      const segment = draft.segments[0];
-      if (blockIndex <= segment.start_block || blockIndex >= segment.end_block) return [draft];
-      return [
-        {
-          ...draft,
-          segments: [{ ...segment, end_block: blockIndex }],
-        },
-        {
-          title,
-          parent_path: draft.parent_path,
-          segments: [{ ...segment, start_block: blockIndex }],
-        },
-      ];
-    }));
+    setDrafts((current) =>
+      current.flatMap((draft, draftIndex) => {
+        if (draftIndex !== index || draft.segments.length !== 1) return [draft];
+        const segment = draft.segments[0];
+        if (
+          blockIndex <= segment.start_block ||
+          blockIndex >= segment.end_block
+        ) {
+          return [draft];
+        }
+        return [
+          {
+            ...draft,
+            segments: [{ ...segment, end_block: blockIndex }],
+          },
+          {
+            title,
+            parent_path: draft.parent_path,
+            segments: [{ ...segment, start_block: blockIndex }],
+          },
+        ];
+      }),
+    );
   };
 
   const saveStructure = async () => {
@@ -234,9 +473,12 @@ function ImportRecord({ item, onChanged }: { item: BookImport; onChanged: () => 
         method: "PUT",
         body: JSON.stringify({ chapters: drafts }),
       });
+      toast.push("章节结构已保存，继续进入入库确认", "success");
       await onChanged();
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : "无法保存章节结构");
+      setError(
+        caught instanceof ApiError ? caught.message : "无法保存章节结构",
+      );
     } finally {
       setSavingStructure(false);
     }
@@ -257,6 +499,7 @@ function ImportRecord({ item, onChanged }: { item: BookImport; onChanged: () => 
           rights_confirmed: visibility === "public",
         }),
       });
+      toast.push("入库成功！阅读器已立即可用", "success");
       await onChanged();
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "无法完成入库");
@@ -266,63 +509,360 @@ function ImportRecord({ item, onChanged }: { item: BookImport; onChanged: () => 
   };
 
   return (
-    <article className={`import-record status-${item.status}`}>
-      <header><div><FileText size={17} /><div><strong>{item.detected_title || item.original_name}</strong><span>{item.source_format.toUpperCase()} · {formatBytes(item.size_bytes)}</span></div></div><span className="import-status">{stageNames[item.stage] ?? item.stage}</span></header>
-      <div className="import-progress" aria-label={`解析进度 ${item.progress}%`}><i><b style={{ width: `${item.progress}%` }} /></i><span>{item.progress}%</span></div>
-      {active && <p><LoaderCircle className="spin" size={14} />{item.stage === "detecting_metadata" ? "正在根据封面、序章或目录预解析书籍信息" : "正在建立章节结构"}</p>}
-      {item.structure_requires_review && <div className="structure-review">
-        <div className="structure-review-heading">
-          <AlertCircle size={16} />
-          <div><strong>请复核章节结构</strong><span>系统发现异常偏长章节。可改名和层级、合并相邻章节，或从内部标题处分拆；保存时会校验正文不丢失、不重复。</span></div>
+    <article className="rounded-2xl border border-line bg-surface p-5 space-y-4 shadow-2xs">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex items-start gap-3 min-w-0">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-paper text-teal-archive">
+            <FileText size={17} />
+          </span>
+          <div className="min-w-0">
+            <h3 className="font-serif text-base font-bold text-ink truncate">
+              {item.detected_title || item.original_name}
+            </h3>
+            <p className="mt-0.5 font-mono text-[11px] text-ink-muted">
+              {item.source_format.toUpperCase()} · {formatBytes(item.size_bytes)}
+            </p>
+          </div>
         </div>
-        {item.structure_warnings.length > 0 && <ul>{item.structure_warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
-        <div className="structure-chapter-list">
-          {drafts.map((draft, index) => {
-            const segment = draft.segments.length === 1 ? draft.segments[0] : null;
-            const source = segment
-              ? item.chapters.find((chapter) => chapter.number === segment.source_number)
-              : null;
-            const headings = (source?.blocks ?? []).flatMap((block, blockIndex) => (
-              block.type === "heading" && segment && blockIndex > segment.start_block && blockIndex < segment.end_block
-                ? [{ blockIndex, title: block.text || `章节 ${index + 2}` }]
-                : []
-            ));
-            return <div className="structure-chapter-row" key={`${draft.segments.map((part) => `${part.source_number}:${part.start_block}-${part.end_block}`).join("+")}:${index}`}>
-              <span>{index + 1}</span>
-              <label>章节名<input value={draft.title} onChange={(event) => updateDraft(index, { title: event.target.value })} /></label>
-              <label>上级层级<input placeholder="例如：第一部 / 第一卷" value={draft.parent_path.join(" / ")} onChange={(event) => updateDraft(index, { parent_path: event.target.value.split("/").map((part) => part.trim()).filter(Boolean) })} /></label>
-              <div className="structure-chapter-actions">
-                {index > 0 && <button onClick={() => mergeWithPrevious(index)} type="button">并入上一章</button>}
-                {headings.map((heading) => <button key={heading.blockIndex} onClick={() => splitAtHeading(index, heading.blockIndex, heading.title)} type="button">从“{heading.title}”处分拆</button>)}
+        <Badge tone={importBadgeTone(item)}>
+          {labelOf(IMPORT_STAGE_LABELS, item.stage, item.stage)}
+        </Badge>
+      </header>
+
+      <div className="flex items-center gap-3" aria-label={`解析进度 ${item.progress}%`}>
+        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-paper-muted">
+          <div
+            className={cn(
+              "h-full rounded-full transition-all duration-500",
+              item.status === "failed"
+                ? "bg-crimson"
+                : item.work_id
+                  ? "bg-teal-archive"
+                  : "bg-amber-archive",
+            )}
+            style={{ width: `${item.progress}%` }}
+          />
+        </div>
+        <span className="font-mono text-xs font-semibold tabular-nums text-ink-muted">
+          {item.progress}%
+        </span>
+      </div>
+
+      {active && (
+        <p className="flex items-center gap-2 text-xs text-amber-archive">
+          <LoaderCircle size={14} className="animate-spin shrink-0" />
+          <span>
+            {item.stage === "detecting_metadata"
+              ? "正在根据封面、序章或目录预解析书籍信息…"
+              : "正在提取正文并建立章节结构…"}
+          </span>
+        </p>
+      )}
+
+      {/* 低置信度章节结构复核 */}
+      {item.structure_requires_review && (
+        <div className="rounded-xl border border-amber-archive/30 bg-amber-soft/35 p-4 space-y-3">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle
+              size={16}
+              className="mt-0.5 shrink-0 text-amber-archive"
+            />
+            <div>
+              <strong className="text-sm font-bold text-ink">
+                请复核章节结构
+              </strong>
+              <p className="mt-0.5 text-xs leading-relaxed text-ink-muted">
+                系统发现异常偏长章节。可调整章名和上级层级、并入上一章，或从内部标题处分拆；保存时会校验正文不丢失、不重复。
+              </p>
+            </div>
+          </div>
+
+          {item.structure_warnings.length > 0 && (
+            <ul className="list-disc pl-5 text-xs text-amber-archive space-y-0.5">
+              {item.structure_warnings.map((warning) => (
+                <li key={warning}>{warning}</li>
+              ))}
+            </ul>
+          )}
+
+          <div className="max-h-96 overflow-y-auto space-y-2.5 pr-1">
+            {drafts.map((draft, index) => {
+              const segment =
+                draft.segments.length === 1 ? draft.segments[0] : null;
+              const source = segment
+                ? item.chapters.find(
+                    (chapter) => chapter.number === segment.source_number,
+                  )
+                : null;
+              const headings = (source?.blocks ?? []).flatMap(
+                (block, blockIndex) =>
+                  block.type === "heading" &&
+                  segment &&
+                  blockIndex > segment.start_block &&
+                  blockIndex < segment.end_block
+                    ? [{ blockIndex, title: block.text || `章节 ${index + 2}` }]
+                    : [],
+              );
+
+              return (
+                <div
+                  key={`${draft.segments.map((part) => `${part.source_number}:${part.start_block}-${part.end_block}`).join("+")}:${index}`}
+                  className="rounded-xl border border-line bg-surface p-3 space-y-2.5"
+                >
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[32px_1fr_1fr] items-end">
+                    <span className="font-mono text-xs font-bold text-ink-subtle pb-2">
+                      #{index + 1}
+                    </span>
+                    <label className="space-y-1 text-xs">
+                      <span className="text-ink-muted">章节名</span>
+                      <input
+                        value={draft.title}
+                        onChange={(event) =>
+                          updateDraft(index, { title: event.target.value })
+                        }
+                        className="h-8.5 w-full rounded-lg border border-line bg-paper/60 px-2.5 text-xs text-ink focus:border-teal-archive focus:bg-surface focus:outline-none"
+                      />
+                    </label>
+                    <label className="space-y-1 text-xs">
+                      <span className="text-ink-muted">上级层级</span>
+                      <input
+                        placeholder="例如：第一部 / 第一卷"
+                        value={draft.parent_path.join(" / ")}
+                        onChange={(event) =>
+                          updateDraft(index, {
+                            parent_path: event.target.value
+                              .split("/")
+                              .map((part) => part.trim())
+                              .filter(Boolean),
+                          })
+                        }
+                        className="h-8.5 w-full rounded-lg border border-line bg-paper/60 px-2.5 text-xs text-ink focus:border-teal-archive focus:bg-surface focus:outline-none"
+                      />
+                    </label>
+                  </div>
+
+                  {(index > 0 || headings.length > 0) && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {index > 0 && (
+                        <Button
+                          variant="secondary"
+                          size="xs"
+                          onClick={() => mergeWithPrevious(index)}
+                        >
+                          <GitMerge size={12} />
+                          <span>并入上一章</span>
+                        </Button>
+                      )}
+                      {headings.map((heading) => (
+                        <Button
+                          key={heading.blockIndex}
+                          variant="secondary"
+                          size="xs"
+                          onClick={() =>
+                            splitAtHeading(
+                              index,
+                              heading.blockIndex,
+                              heading.title,
+                            )
+                          }
+                        >
+                          <Scissors size={12} />
+                          <span>从“{heading.title}”处分拆</span>
+                        </Button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {error && (
+            <p className="flex items-center gap-1.5 text-xs text-crimson">
+              <AlertCircle size={14} />
+              <span>{error}</span>
+            </p>
+          )}
+
+          <Button
+            variant="primary"
+            disabled={drafts.length === 0 || savingStructure}
+            onClick={() => void saveStructure()}
+          >
+            {savingStructure ? (
+              <LoaderCircle size={15} className="animate-spin" />
+            ) : (
+              <BookCheck size={15} />
+            )}
+            <span>{savingStructure ? "正在保存…" : "保存结构并继续"}</span>
+          </Button>
+        </div>
+      )}
+
+      {/* AI 预解析结果与入库选择 */}
+      {awaiting && (
+        <div className="border-t border-line pt-4 space-y-4">
+          <div className="rounded-xl border border-line bg-paper/80 p-4 space-y-3">
+            <div className="flex items-start gap-2">
+              <Sparkles size={15} className="mt-0.5 shrink-0 text-teal-archive" />
+              <div>
+                <strong className="text-xs font-bold text-ink">
+                  AI 预解析结果
+                </strong>
+                <p className="text-[11px] text-ink-muted">
+                  自动提取自文件元数据、封面、序章或目录；无需手动逐项填写
+                </p>
               </div>
-            </div>;
-          })}
+            </div>
+
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-xs sm:grid-cols-3">
+              <div>
+                <dt className="text-[11px] text-ink-subtle">书名</dt>
+                <dd className="mt-0.5 font-medium text-ink">
+                  {item.detected_title || "未识别"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-ink-subtle">作者</dt>
+                <dd className="mt-0.5 font-medium text-ink">
+                  {item.detected_author || "作者待识别"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-ink-subtle">出版社</dt>
+                <dd className="mt-0.5 font-medium text-ink">
+                  {item.publisher || "未识别"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-ink-subtle">译者</dt>
+                <dd className="mt-0.5 font-medium text-ink">
+                  {item.translator || "未识别"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-ink-subtle">ISBN</dt>
+                <dd className="mt-0.5 font-mono text-ink">
+                  {item.isbn || "未识别"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-ink-subtle">标签</dt>
+                <dd className="mt-0.5 font-medium text-ink">
+                  {item.detected_tags.join("、") || "未识别"}
+                </dd>
+              </div>
+            </dl>
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-ink">
+              选择这本书要放入哪类档案：
+            </p>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setVisibility("private");
+                  setError("");
+                }}
+                className={cn(
+                  "flex flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition-all cursor-pointer",
+                  visibility === "private"
+                    ? "border-teal-archive bg-teal-soft/55 ring-1 ring-teal-archive/30"
+                    : "border-line bg-surface hover:border-line-strong",
+                )}
+              >
+                <div className="flex items-center gap-2 font-semibold text-sm text-ink">
+                  <LockKeyhole size={15} className="text-amber-archive" />
+                  <span>私人档案</span>
+                </div>
+                <span className="text-xs text-ink-muted">
+                  仅你本人可阅读和查看 AI 结构化分析，严格按账户隔离。
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setVisibility("public");
+                  setError("");
+                }}
+                className={cn(
+                  "flex flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition-all cursor-pointer",
+                  visibility === "public"
+                    ? "border-teal-archive bg-teal-soft/55 ring-1 ring-teal-archive/30"
+                    : "border-line bg-surface hover:border-line-strong",
+                )}
+              >
+                <div className="flex items-center gap-2 font-semibold text-sm text-ink">
+                  <Users size={15} className="text-teal-archive" />
+                  <span>公共档案</span>
+                </div>
+                <span className="text-xs text-ink-muted">
+                  所有人可站内阅读；选择即确认你拥有该版本的公开传播授权。
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {error && (
+            <p className="flex items-center gap-1.5 text-xs text-crimson">
+              <AlertCircle size={14} />
+              <span>{error}</span>
+            </p>
+          )}
+
+          <Button
+            variant="primary"
+            disabled={!visibility || saving}
+            onClick={() => void finalize()}
+          >
+            {saving ? (
+              <LoaderCircle size={15} className="animate-spin" />
+            ) : (
+              <BookCheck size={15} />
+            )}
+            <span>{saving ? "正在入库…" : "确认入库"}</span>
+          </Button>
         </div>
-        {error && <p className="form-error"><AlertCircle size={14} />{error}</p>}
-        <button className="primary-command" disabled={drafts.length === 0 || savingStructure} onClick={() => void saveStructure()} type="button">{savingStructure ? <LoaderCircle className="spin" size={15} /> : <BookCheck size={15} />}{savingStructure ? "正在保存" : "保存结构并继续"}</button>
-      </div>}
-      {awaiting && <div className="archive-confirmation">
-        <div className="metadata-preview">
-          <div className="metadata-preview-heading"><Sparkles size={16} /><div><strong>AI 预解析结果</strong><span>来自文件元数据、封面、序章或目录；无需手动填写</span></div></div>
-          <dl>
-            <div><dt>书名</dt><dd>{item.detected_title || "未识别"}</dd></div>
-            <div><dt>作者</dt><dd>{item.detected_author || "待后续补充"}</dd></div>
-            <div><dt>出版社</dt><dd>{item.publisher || "未识别"}</dd></div>
-            <div><dt>译者</dt><dd>{item.translator || "未识别"}</dd></div>
-            <div><dt>ISBN</dt><dd>{item.isbn || "未识别"}</dd></div>
-            <div><dt>标签</dt><dd>{item.detected_tags.join("、") || "未识别"}</dd></div>
-          </dl>
+      )}
+
+      {/* 入库完成 */}
+      {item.work_id && (
+        <div className="flex flex-col gap-3 rounded-xl border border-teal-archive/25 bg-teal-soft/45 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-2.5">
+            <CheckCircle2
+              size={16}
+              className="mt-0.5 shrink-0 text-teal-archive"
+            />
+            <div className="text-xs">
+              <strong className="font-semibold text-ink">
+                {item.chapter_count} 个章节 ·{" "}
+                {item.visibility === "public" ? "公共档案" : "私人档案"}
+              </strong>
+              <p className="mt-0.5 text-ink-muted">
+                阅读器现已开放，结构化人物与线索分析正在后台继续生成。
+              </p>
+            </div>
+          </div>
+          <Link
+            href={item.visibility === "public" ? "/" : "/?scope=private"}
+            className="shrink-0"
+          >
+            <Button variant="secondary" size="sm">
+              前往查看档案
+            </Button>
+          </Link>
         </div>
-        <p className="visibility-prompt">选择这本书要放入哪类档案：</p>
-        <div className="visibility-options">
-          <button className={visibility === "private" ? "active" : ""} onClick={() => { setVisibility("private"); setError(""); }} type="button"><LockKeyhole size={16} /><strong>私人档案</strong><span>只有你能阅读和查看分析</span></button>
-          <button className={visibility === "public" ? "active" : ""} onClick={() => { setVisibility("public"); setError(""); }} type="button"><Users size={16} /><strong>公共档案</strong><span>所有人可阅读；选择即确认拥有公开传播授权</span></button>
-        </div>
-        {error && <p className="form-error"><AlertCircle size={14} />{error}</p>}
-        <button className="primary-command" disabled={!visibility || saving} onClick={() => void finalize()} type="button">{saving ? <LoaderCircle className="spin" size={15} /> : <BookCheck size={15} />}{saving ? "正在入库" : "确认入库"}</button>
-      </div>}
-      {item.work_id && <div className="import-result"><span>{item.chapter_count} 个章节 · {item.visibility === "public" ? "公共档案" : "私人档案"}</span><p>阅读器已经可用，结构化分析将在后台继续。</p><Link className="secondary-command" href={item.visibility === "public" ? "/" : "/?scope=private"}>查看档案</Link></div>}
-      {item.status === "failed" && <p className="record-error"><AlertCircle size={14} />{item.error || "无法解析该文件"}</p>}
+      )}
+
+      {item.status === "failed" && (
+        <p className="flex items-center gap-2 rounded-xl border border-crimson/30 bg-crimson-soft px-3.5 py-2.5 text-xs text-crimson">
+          <AlertCircle size={14} className="shrink-0" />
+          <span>{item.error || "无法解析该文件"}</span>
+        </p>
+      )}
     </article>
   );
 }

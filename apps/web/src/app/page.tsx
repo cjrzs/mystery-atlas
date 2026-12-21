@@ -9,7 +9,7 @@ export default async function HomePage({
   const { scope } = await searchParams;
 
   return (
-    <div className="site-shell">
+    <div className="min-h-screen flex flex-col bg-paper">
       <AppHeader />
       <ArchiveBrowser initialScope={scope === "private" ? "private" : "public"} />
     </div>

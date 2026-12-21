@@ -1,9 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { createContext, ReactNode, useContext, useEffect, useState } from "react";
-import { BookUp, LogOut, UserRound, Wrench } from "lucide-react";
-import { apiRequest, AUTH_REQUIRED_EVENT, CurrentUser } from "@/lib/api";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { BookUp, ChevronDown, FolderLock, LogOut, UserRound, Wrench } from "lucide-react";
+import { apiRequest, AUTH_REQUIRED_EVENT, type CurrentUser } from "@/lib/api";
+import { cn } from "@/lib/cn";
 
 type Credentials = { email: string; password: string };
 type Registration = Credentials & { display_name: string };
@@ -36,10 +44,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
     apiRequest<CurrentUser>("/auth/me")
-      .then((currentUser) => { if (active) setUser(currentUser); })
-      .catch(() => { if (active) setUser(null); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+      .then((currentUser) => {
+        if (active) setUser(currentUser);
+      })
+      .catch(() => {
+        if (active) setUser(null);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -86,24 +102,137 @@ export function useAuth(): AuthContextValue {
 
 export function AccountButton({ compact = false }: { compact?: boolean }) {
   const { user, loading, logout } = useAuth();
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
 
-  if (loading) return <span className={compact ? "account-loading compact" : "account-loading"} />;
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  if (loading) {
+    return (
+      <span
+        className={cn(
+          "inline-block animate-pulse rounded-lg bg-paper-muted",
+          compact ? "h-8 w-8" : "h-8 w-20",
+        )}
+      />
+    );
+  }
+
   if (!user) {
-    return <Link className={compact ? "login-command compact" : "login-command"} href="/login"><UserRound size={15} />登录</Link>;
+    return (
+      <Link
+        href="/login"
+        className={cn(
+          "inline-flex items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-surface font-medium text-ink transition-colors hover:border-teal-archive hover:text-teal-archive",
+          compact ? "h-8 px-2.5 text-xs" : "h-8.5 px-3.5 text-xs",
+        )}
+      >
+        <UserRound size={14} />
+        <span>登录</span>
+      </Link>
+    );
   }
 
   return (
-    <details className={compact ? "account-menu compact" : "account-menu"}>
-      <summary title={user.email}>
-        <span>{user.display_name.slice(0, 1)}</span>
-        {!compact && <strong>{user.display_name}</strong>}
-      </summary>
-      <div className="account-popover">
-        <header><strong>{user.display_name}</strong><span>{user.email}</span></header>
-        <Link href="/?scope=private"><BookUp size={14} />私人档案</Link>
-        <Link href="/maintenance"><Wrench size={14} />档案维护中心</Link>
-        <button type="button" onClick={() => void logout()}><LogOut size={14} />退出登录</button>
-      </div>
-    </details>
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        title={user.email}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        className={cn(
+          "inline-flex items-center gap-2 rounded-lg border border-line bg-surface transition-colors hover:border-line-strong hover:bg-paper-muted/70 cursor-pointer",
+          compact ? "h-8 px-1.5" : "h-8.5 pl-1.5 pr-2.5",
+        )}
+      >
+        <span className="flex h-6 w-6 items-center justify-center rounded-md bg-teal-archive text-xs font-bold text-white">
+          {user.display_name.slice(0, 1).toUpperCase()}
+        </span>
+        {!compact && (
+          <>
+            <span className="max-w-28 truncate text-xs font-semibold text-ink">
+              {user.display_name}
+            </span>
+            <ChevronDown
+              size={13}
+              className={cn(
+                "text-ink-muted transition-transform",
+                open && "rotate-180",
+              )}
+            />
+          </>
+        )}
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 mt-2 w-56 overflow-hidden rounded-xl border border-line-strong bg-surface shadow-xl z-40"
+        >
+          <div className="border-b border-line bg-paper/70 px-3.5 py-3">
+            <div className="truncate text-sm font-bold text-ink">
+              {user.display_name}
+            </div>
+            <div className="truncate text-xs text-ink-muted">{user.email}</div>
+          </div>
+          <div className="p-1.5 space-y-0.5">
+            <Link
+              href="/?scope=private"
+              onClick={() => setOpen(false)}
+              className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-ink hover:bg-paper-muted"
+            >
+              <FolderLock size={14} className="text-amber-archive" />
+              <span>我的私人档案</span>
+            </Link>
+            <Link
+              href="/library/import"
+              onClick={() => setOpen(false)}
+              className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-ink hover:bg-paper-muted"
+            >
+              <BookUp size={14} className="text-teal-archive" />
+              <span>上传书籍</span>
+            </Link>
+            <Link
+              href="/maintenance"
+              onClick={() => setOpen(false)}
+              className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-ink hover:bg-paper-muted"
+            >
+              <Wrench size={14} className="text-indigo-archive" />
+              <span>档案维护中心</span>
+            </Link>
+          </div>
+          <div className="border-t border-line p-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                void logout();
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-crimson hover:bg-crimson-soft cursor-pointer"
+            >
+              <LogOut size={14} />
+              <span>退出登录</span>
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

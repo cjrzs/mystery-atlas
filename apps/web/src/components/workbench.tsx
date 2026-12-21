@@ -1,11 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import {
   type CSSProperties,
-  FormEvent,
-  KeyboardEvent as ReactKeyboardEvent,
-  PointerEvent as ReactPointerEvent,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -13,94 +12,76 @@ import {
   useState,
 } from "react";
 import {
-  ArrowLeft,
   BookOpen,
-  Bot,
-  ChevronLeft,
-  ChevronRight,
   Clock3,
-  Eye,
-  EyeOff,
-  FileCheck2,
   Filter,
   Focus,
   GitBranch,
   ListTree,
-  Maximize2,
   MessageSquareText,
-  Minimize2,
-  PanelLeftClose,
-  PanelRightClose,
-  Search,
-  Send,
-  SlidersHorizontal,
-  Sparkles,
+  ShieldAlert,
   Users,
+  X,
 } from "lucide-react";
-import { CharacterGraph } from "@/components/character-graph";
-import { AccountButton, useAuth } from "@/components/auth-provider";
+import { useAuth } from "@/components/auth-provider";
+import {
+  CharacterGraph,
+  type CharacterGraphHandle,
+} from "@/components/character-graph";
+import { useCommandPalette } from "@/components/layout/command-palette";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { useToast } from "@/components/ui/toast";
+import { AnalysisStatusBanner } from "@/components/workbench/analysis-status-banner";
+import {
+  ChapterView,
+  ClueView,
+  TimelineView,
+} from "@/components/workbench/analysis-views";
+import { InspectorPanel } from "@/components/workbench/inspector-panel";
+import { ReaderPanel } from "@/components/workbench/reader-panel";
+import {
+  analysisEmptyDetail,
+  DATABASE_MIN_WIDTH_WITH_INSPECTOR,
+  DATABASE_MIN_WIDTH_WITHOUT_INSPECTOR,
+  DEFAULT_READER_PANEL_RATIO,
+  defaultReaderPreferences,
+  INSPECTOR_MIN_WIDTH,
+  MIN_READER_PANEL_WIDTH,
+  normalizedReaderBlocks,
+  normalizeReaderBook,
+  normalizeReaderPanelRatio,
+  normalizeReaderPreferences,
+  READER_PANEL_RATIO_KEY,
+  READER_PREFERENCES_KEY,
+  READER_RESIZE_HANDLE_WIDTH,
+  type InspectorTab,
+  type LoadState,
+  type MainView,
+  type Selection,
+} from "@/components/workbench/utils";
+import { WorkbenchTopbar } from "@/components/workbench/workbench-topbar";
 import {
   apiRequest,
-  type GraphEdge,
-  type GraphNode,
   type LibraryItem,
   type ReaderBook,
-  type ReaderBlock,
   type ReaderPreferences,
   type WorkbenchAnalysis,
 } from "@/lib/api";
+import { cn } from "@/lib/cn";
 import {
-  graphStatusName,
   relationCategory,
   relationCategoryOrder,
   relationKindName,
   type RelationCategory,
 } from "@/lib/graph-labels";
 
-type MainView = "graph" | "timeline" | "chapters" | "clues";
-type InspectorTab = "details" | "evidence" | "assistant";
-type Selection = { type: "node" | "edge"; id: string };
-type LoadState = "loading" | "ready" | "error";
-
-const READER_PREFERENCES_KEY = "mystery-atlas:reader-preferences";
-const READER_PANEL_RATIO_KEY = "mystery-atlas:reader-panel-ratio";
-const DEFAULT_READER_PANEL_RATIO = 0.31;
-const MIN_READER_PANEL_WIDTH = 300;
-const READER_RESIZE_HANDLE_WIDTH = 8;
-const INSPECTOR_MIN_WIDTH = 320;
-const DATABASE_MIN_WIDTH_WITH_INSPECTOR = 500;
-const DATABASE_MIN_WIDTH_WITHOUT_INSPECTOR = 560;
-const defaultReaderPreferences: ReaderPreferences = {
-  font_size: 17,
-  line_height: 1.9,
-  content_width: 720,
-  theme: "sepia",
-};
-
-const statusNames: Record<string, string> = {
-  waiting_configuration: "等待 AI 配置",
-  waiting_structure_review: "等待复核章节结构",
-  queued: "等待分析",
-  running: "分析中",
-  completed: "分析完成",
-  failed: "分析失败",
-  ready: "分析完成",
-};
-
-const stageNames: Record<string, string> = {
-  waiting_for_ai_configuration: "等待 AI 配置",
-  structure_review: "复核章节结构",
-  source_validation: "校验正文",
-  segment_analysis: "逐章提取人物、事件与证据",
-  chapter_synthesis: "合并章节分析",
-  book_synthesis: "生成全书结构",
-  evidence_verification: "核验原文证据",
-  full_book_reconciliation: "复核全书结论",
-  persistence: "保存结构化档案",
-  completed: "已完成",
-  failed: "失败",
-  not_started: "尚未开始",
-};
+type MobilePane = "reader" | "analysis" | "inspector";
+type SpoilerPrompt =
+  | { kind: "truth" }
+  | { kind: "chapter"; targetChapter: number }
+  | null;
 
 export function Workbench({
   slug,
@@ -110,6 +91,9 @@ export function Workbench({
   libraryItemId?: string;
 }) {
   const { user } = useAuth();
+  const { open: openSearch, setWorkbenchItems } = useCommandPalette();
+  const toast = useToast();
+
   const [readerOpen, setReaderOpen] = useState(true);
   const [readerFocused, setReaderFocused] = useState(false);
   const [readerSettingsOpen, setReaderSettingsOpen] = useState(false);
@@ -122,10 +106,13 @@ export function Workbench({
   );
   const [readerPanelRatioReady, setReaderPanelRatioReady] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [tabletInspectorOpen, setTabletInspectorOpen] = useState(false);
+  const [mobilePane, setMobilePane] = useState<MobilePane>("reader");
   const [mainView, setMainView] = useState<MainView>("graph");
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("details");
   const [chapter, setChapter] = useState(1);
   const [truthMode, setTruthMode] = useState(false);
+  const [spoilerPrompt, setSpoilerPrompt] = useState<SpoilerPrompt>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [visibleKinds, setVisibleKinds] = useState<Set<string>>(new Set());
   const [question, setQuestion] = useState("");
@@ -144,12 +131,15 @@ export function Workbench({
   const [analysisError, setAnalysisError] = useState("");
   const [analysisRefresh, setAnalysisRefresh] = useState(0);
   const [retryingAnalysis, setRetryingAnalysis] = useState(false);
+
   const analysisWorkId = useRef<string | null>(null);
   const workbenchGridRef = useRef<HTMLDivElement | null>(null);
   const readerPanelRef = useRef<HTMLElement | null>(null);
   const readerCopyRef = useRef<HTMLElement | null>(null);
+  const graphHandleRef = useRef<CharacterGraphHandle | null>(null);
   const currentPreferencesOwner = user?.id ?? "guest";
 
+  // 阅读偏好加载
   useEffect(() => {
     let active = true;
     const stored = window.localStorage.getItem(READER_PREFERENCES_KEY);
@@ -187,6 +177,7 @@ export function Workbench({
     };
   }, [user]);
 
+  // 阅读偏好保存（本地 + 登录同步）
   useEffect(() => {
     if (readerPreferencesOwner !== currentPreferencesOwner) return;
     window.localStorage.setItem(
@@ -201,13 +192,9 @@ export function Workbench({
       }).catch(() => undefined);
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [
-    currentPreferencesOwner,
-    readerPreferences,
-    readerPreferencesOwner,
-    user,
-  ]);
+  }, [currentPreferencesOwner, readerPreferences, readerPreferencesOwner, user]);
 
+  // 阅读器分栏比例恢复与记忆
   useEffect(() => {
     let active = true;
     const stored = window.localStorage.getItem(READER_PANEL_RATIO_KEY);
@@ -220,7 +207,7 @@ export function Workbench({
     });
     return () => {
       active = false;
-      document.body.classList.remove("reader-panel-resizing");
+      document.body.classList.remove("select-none");
     };
   }, []);
 
@@ -232,6 +219,7 @@ export function Workbench({
     );
   }, [readerPanelRatio, readerPanelRatioReady]);
 
+  // 读取正文与个人阅读进度
   useEffect(() => {
     if (!slug && !libraryItemId) return;
     let active = true;
@@ -279,6 +267,7 @@ export function Workbench({
     };
   }, [libraryItemId, slug, user]);
 
+  // 读取结构化分析（按防剧透截止章）
   useEffect(() => {
     if (!readerBook || (!slug && !libraryItemId)) return;
     let active = true;
@@ -340,18 +329,70 @@ export function Workbench({
   const readerBlocks = readerChapter
     ? normalizedReaderBlocks(readerChapter.blocks, readerChapter.text)
     : [];
-  const readerStyle = {
-    "--reader-font-size": `${readerPreferences.font_size}px`,
-    "--reader-line-height": readerPreferences.line_height,
-    "--reader-content-width": `${readerPreferences.content_width}px`,
-  } as CSSProperties;
-  const workbenchStyle = {
-    "--reader-panel-width": `${readerPanelRatio * 100}%`,
-  } as CSSProperties;
 
   useEffect(() => {
     readerCopyRef.current?.scrollTo({ top: 0, behavior: "auto" });
   }, [readerChapterNumber]);
+
+  const moveReader = useCallback(
+    (next: number) => {
+      const bounded = Math.max(1, Math.min(readerMaxChapter, next));
+      setReaderChapterNumber(bounded);
+      if (!truthMode) {
+        setChapter(bounded);
+      }
+      if (libraryRecordId) {
+        void apiRequest(`/library/${libraryRecordId}/progress`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            current_chapter: bounded,
+            progress: bounded / readerMaxChapter,
+          }),
+        }).catch(() => undefined);
+      }
+    },
+    [libraryRecordId, readerMaxChapter, truthMode],
+  );
+
+  // 向全局 Ctrl+K 命令搜索注册本书防剧透范围内的已出场人物与章节
+  useEffect(() => {
+    if (!readerBook) {
+      setWorkbenchItems([]);
+      return;
+    }
+    const items = [
+      ...(analysis?.graph.nodes ?? [])
+        .filter((node) => node.first_chapter <= chapter)
+        .map((node) => ({
+          id: `node-${node.id}`,
+          group: "person" as const,
+          title: node.name,
+          subtitle: `${node.role || "人物"} · 第 ${node.first_chapter} 章首次出场`,
+          onSelect: () => {
+            setMainView("graph");
+            setSelection({ type: "node", id: node.id });
+            setInspectorOpen(true);
+            setInspectorTab("details");
+            setTabletInspectorOpen(true);
+            setMobilePane("inspector");
+          },
+        })),
+      ...readerBook.chapters.map((ch) => ({
+        id: `ch-${ch.number}`,
+        group: "chapter" as const,
+        title: `第 ${ch.number} 章 · ${ch.title || `第 ${ch.number} 章`}`,
+        subtitle:
+          ch.structural_path.slice(0, -1).join(" › ") || "跳转本章正文",
+        onSelect: () => {
+          moveReader(ch.number);
+          setReaderOpen(true);
+          setMobilePane("reader");
+        },
+      })),
+    ];
+    setWorkbenchItems(items);
+    return () => setWorkbenchItems([]);
+  }, [analysis, chapter, moveReader, readerBook, setWorkbenchItems]);
 
   const selectedCharacter =
     selection?.type === "node"
@@ -361,6 +402,8 @@ export function Workbench({
     selection?.type === "edge"
       ? analysis?.graph.edges.find((item) => item.id === selection.id)
       : undefined;
+  const visibleEvidence = analysis?.evidence ?? [];
+
   const relationKindGroups = useMemo(() => {
     const grouped = new Map<RelationCategory, Set<string>>();
     for (const edge of analysis?.graph.edges ?? []) {
@@ -374,22 +417,6 @@ export function Workbench({
       return kinds ? [{ category, kinds: [...kinds] }] : [];
     });
   }, [analysis]);
-  const visibleEvidence = analysis?.evidence ?? [];
-
-  const moveReader = (next: number) => {
-    const bounded = Math.max(1, Math.min(readerMaxChapter, next));
-    setReaderChapterNumber(bounded);
-    setChapter(bounded);
-    if (libraryRecordId) {
-      void apiRequest(`/library/${libraryRecordId}/progress`, {
-        method: "PATCH",
-        body: JSON.stringify({
-          current_chapter: bounded,
-          progress: bounded / readerMaxChapter,
-        }),
-      });
-    }
-  };
 
   const updateReaderPanelRatio = useCallback(
     (clientX: number) => {
@@ -421,12 +448,12 @@ export function Workbench({
     if (event.pointerType === "mouse" && event.button !== 0) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    document.body.classList.add("reader-panel-resizing");
+    document.body.classList.add("select-none");
     updateReaderPanelRatio(event.clientX);
   };
 
   const finishReaderResize = () => {
-    document.body.classList.remove("reader-panel-resizing");
+    document.body.classList.remove("select-none");
   };
 
   const resizeReaderWithKeyboard = (
@@ -441,15 +468,14 @@ export function Workbench({
     const readerWidth = reader.getBoundingClientRect().width;
     const direction = event.key === "ArrowLeft" ? -1 : 1;
     const step = event.shiftKey ? 64 : 24;
-    updateReaderPanelRatio(
-      gridBounds.left + readerWidth + direction * step,
-    );
+    updateReaderPanelRatio(gridBounds.left + readerWidth + direction * step);
   };
 
   const handleGraphSelect = useCallback((nextSelection: Selection) => {
     setSelection(nextSelection);
     setInspectorOpen(true);
     setInspectorTab("details");
+    setTabletInspectorOpen(true);
   }, []);
 
   const toggleRelationKinds = (kinds: string[]) => {
@@ -464,18 +490,34 @@ export function Workbench({
     });
   };
 
-  const toggleTruthMode = () => {
+  const handleChapterHorizonChange = (nextChapter: number) => {
+    if (nextChapter > readerChapterNumber && !truthMode) {
+      setSpoilerPrompt({ kind: "chapter", targetChapter: nextChapter });
+      return;
+    }
+    setChapter(nextChapter);
+  };
+
+  const handleToggleTruthMode = () => {
     if (!truthMode) {
-      const accepted = window.confirm(
-        "真相模式会显示全书身份、动机和案件结论。确认进入吗？",
-      );
-      if (!accepted) return;
-      setTruthMode(true);
-      setChapter(readerMaxChapter);
+      setSpoilerPrompt({ kind: "truth" });
     } else {
       setTruthMode(false);
       setChapter(readerChapterNumber);
+      toast.push("已退出真相模式，恢复按当前章节显示", "info");
     }
+  };
+
+  const confirmSpoilerPrompt = () => {
+    if (!spoilerPrompt) return;
+    if (spoilerPrompt.kind === "truth") {
+      setTruthMode(true);
+      setChapter(readerMaxChapter);
+      toast.push("已进入全书真相模式", "info");
+    } else {
+      setChapter(spoilerPrompt.targetChapter);
+    }
+    setSpoilerPrompt(null);
   };
 
   const askAssistant = (event: FormEvent) => {
@@ -504,18 +546,14 @@ export function Workbench({
   };
 
   const retryAnalysis = async () => {
-    if (
-      !analysis?.job_id ||
-      !analysis.can_manage_retry
-    ) {
-      return;
-    }
+    if (!analysis?.job_id || !analysis.can_manage_retry) return;
     setRetryingAnalysis(true);
     try {
       await apiRequest(`/analysis-jobs/${analysis.job_id}/retry`, {
         method: "POST",
       });
       setAnalysisRefresh((current) => current + 1);
+      toast.push("已重新启动结构化分析任务", "success");
     } catch (caught) {
       setAnalysisError(
         caught instanceof Error ? caught.message : "无法重新启动分析任务",
@@ -530,1126 +568,452 @@ export function Workbench({
   const workTitle =
     readerBook?.work_title ??
     (readerState === "loading" ? "正在读取书籍…" : "书籍不可用");
+  const workbenchStyle = {
+    "--reader-panel-width": `${readerPanelRatio * 100}%`,
+  } as CSSProperties;
+
+  const jumpToChapterAndRead = useCallback(
+    (targetChapter: number) => {
+      moveReader(targetChapter);
+      setReaderOpen(true);
+      setReaderTocOpen(false);
+      setMobilePane("reader");
+    },
+    [moveReader],
+  );
 
   return (
-    <main className="workbench-shell">
-      <header className="workbench-topbar">
-        <Link
-          href={backHref}
-          className="icon-button"
-          aria-label="返回档案库"
-        >
-          <ArrowLeft size={18} />
-        </Link>
-        <div className="work-title">
-          <div className="mini-cover cover-teal" aria-hidden="true">
-            {workTitle.slice(0, 1)}
-          </div>
-          <div>
-            <strong>{workTitle}</strong>
-            <span>
-              {readerBook
-                ? `${readerBook.visibility === "public" ? "公共" : "私人"}档案 · ${readerBook.edition_title}`
-                : readerState === "error"
-                  ? "正文读取失败"
-                  : "正在连接档案"}
-            </span>
-          </div>
-        </div>
-        <div className="topbar-spacer" />
-        <label className="chapter-horizon">
-          <span>
-            <Eye size={15} />
-            信息截止
-          </span>
-          <input
-            type="range"
-            min="1"
-            max={readerMaxChapter}
-            value={chapter}
-            disabled={!readerBook}
-            onChange={(event) => {
-              const next = Number(event.target.value);
-              if (
-                next > readerChapterNumber &&
-                !truthMode &&
-                !window.confirm(
-                  `你的阅读进度是第 ${readerChapterNumber} 章。确定查看第 ${next} 章的信息吗？`,
-                )
-              )
-                return;
-              setChapter(next);
-            }}
-          />
-          <strong>第 {chapter} 章</strong>
-        </label>
-        <button
-          className={truthMode ? "truth-toggle active" : "truth-toggle"}
-          disabled={!readerBook}
-          onClick={toggleTruthMode}
-          type="button"
-        >
-          {truthMode ? <EyeOff size={15} /> : <Eye size={15} />}
-          {truthMode ? "退出真相" : "真相模式"}
-        </button>
-        <button className="icon-button" type="button" aria-label="搜索本书">
-          <Search size={18} />
-        </button>
-        <Link
-          className="icon-button"
-          href={`/feedback${
-            readerBook
-              ? `?work_id=${readerBook.work_id}&edition_id=${readerBook.edition_id}&chapter=${chapter}`
-              : ""
-          }`}
-          aria-label="反馈当前内容"
-        >
-          <MessageSquareText size={18} />
-        </Link>
-        <AccountButton compact />
-      </header>
+    <main className="flex h-dvh flex-col overflow-hidden bg-paper">
+      <WorkbenchTopbar
+        backHref={backHref}
+        workTitle={workTitle}
+        readerBook={readerBook}
+        readerState={readerState}
+        chapter={chapter}
+        readerMaxChapter={readerMaxChapter}
+        truthMode={truthMode}
+        onChapterChange={handleChapterHorizonChange}
+        onToggleTruthMode={handleToggleTruthMode}
+        onOpenSearch={openSearch}
+      />
 
+      {/* 主工作区：桌面三栏拖拽 / 平板双栏+抽屉 / 手机底栏三视图 */}
       <div
-        className={`workbench-grid ${
-          readerOpen ? "reader-open" : "reader-closed"
-        } ${inspectorOpen ? "inspector-open" : "inspector-closed"} ${
-          readerFocused ? "reader-focused" : ""
-        }`}
         ref={workbenchGridRef}
         style={workbenchStyle}
+        className={cn(
+          "workbench-layout relative min-h-0 flex-1 overflow-hidden",
+          readerOpen && "reader-open",
+          inspectorOpen && "inspector-open",
+          readerFocused && "reader-focused",
+        )}
       >
-        <aside
-          className={`reader-panel reader-theme-${readerPreferences.theme}`}
-          aria-label="小说阅读器"
-          ref={readerPanelRef}
-          style={readerStyle}
-        >
-          <div className="panel-heading">
-            <div>
-              <BookOpen size={17} />
-              <strong>阅读器</strong>
-              <span>
-                {readerState === "ready"
-                  ? "真实正文"
-                  : readerState === "loading"
-                    ? "读取中"
-                    : "不可用"}
-              </span>
-            </div>
-            <div className="reader-heading-actions">
-              <button
-                className={
-                  readerTocOpen
-                    ? "icon-button compact active"
-                    : "icon-button compact"
-                }
-                onClick={() => {
-                  setReaderTocOpen((current) => !current);
-                  setReaderSettingsOpen(false);
-                }}
-                type="button"
-                title="目录"
-                aria-label="目录"
-              >
-                <ListTree size={16} />
-              </button>
-              <button
-                className={
-                  readerSettingsOpen
-                    ? "icon-button compact active"
-                    : "icon-button compact"
-                }
-                onClick={() => {
-                  setReaderSettingsOpen((current) => !current);
-                  setReaderTocOpen(false);
-                }}
-                type="button"
-                title="阅读设置"
-              >
-                <SlidersHorizontal size={16} />
-              </button>
-              <button
-                className="icon-button compact"
-                onClick={() => {
-                  setReaderOpen(true);
-                  setReaderFocused((current) => !current);
-                }}
-                type="button"
-                title={readerFocused ? "退出专注阅读" : "进入专注阅读"}
-              >
-                {readerFocused ? (
-                  <Minimize2 size={16} />
-                ) : (
-                  <Maximize2 size={16} />
-                )}
-              </button>
-              {!readerFocused && (
+        {/* 左侧阅读器 */}
+        {(readerOpen || mobilePane === "reader") && (
+          <ReaderPanel
+            panelRef={readerPanelRef}
+            copyRef={readerCopyRef}
+            readerBook={readerBook}
+            readerChapter={readerChapter}
+            readerBlocks={readerBlocks}
+            readerState={readerState}
+            readerError={readerError}
+            readerChapterNumber={readerChapterNumber}
+            readerMaxChapter={readerMaxChapter}
+            readerPreferences={readerPreferences}
+            readerTocOpen={readerTocOpen}
+            readerSettingsOpen={readerSettingsOpen}
+            readerFocused={readerFocused}
+            onToggleToc={() => {
+              setReaderTocOpen((prev) => !prev);
+              setReaderSettingsOpen(false);
+            }}
+            onToggleSettings={() => {
+              setReaderSettingsOpen((prev) => !prev);
+              setReaderTocOpen(false);
+            }}
+            onToggleFocus={() => {
+              setReaderOpen(true);
+              setReaderFocused((prev) => !prev);
+            }}
+            onCloseReader={() => setReaderOpen(false)}
+            onPreferencesChange={setReaderPreferences}
+            onMoveReader={moveReader}
+            className={cn(
+              mobilePane !== "reader" && "hidden md:flex",
+              !readerOpen && "md:hidden",
+            )}
+          />
+        )}
+
+        {/* 桌面拖拽分隔条 */}
+        {readerOpen && !readerFocused && (
+          <div
+            role="separator"
+            tabIndex={0}
+            aria-label="调整阅读区宽度"
+            aria-orientation="vertical"
+            aria-valuemin={5}
+            aria-valuemax={90}
+            aria-valuenow={Math.round(readerPanelRatio * 100)}
+            aria-valuetext={`阅读区占工作台 ${Math.round(readerPanelRatio * 100)}%`}
+            title="拖动或用左右方向键调整阅读区宽度"
+            onKeyDown={resizeReaderWithKeyboard}
+            onLostPointerCapture={finishReaderResize}
+            onPointerCancel={finishReaderResize}
+            onPointerDown={beginReaderResize}
+            onPointerMove={(event) => {
+              if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+              updateReaderPanelRatio(event.clientX);
+            }}
+            onPointerUp={finishReaderResize}
+            className="reader-resize-handle group relative z-10 flex items-center justify-center bg-paper hover:bg-teal-soft transition-colors"
+          >
+            <span className="h-10 w-1 rounded-full bg-line-strong group-hover:bg-teal-archive transition-colors" />
+          </div>
+        )}
+
+        {/* 中央分析主舞台 */}
+        {!readerFocused && (
+          <section
+            aria-label="结构化分析工作区"
+            className={cn(
+              "flex min-h-0 flex-1 flex-col overflow-hidden bg-paper",
+              mobilePane !== "analysis" && "hidden md:flex",
+            )}
+          >
+            {/* 视图切换工具条 */}
+            <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-line bg-surface px-3">
+              {!readerOpen && (
                 <button
-                  className="icon-button compact"
-                  onClick={() => setReaderOpen(false)}
                   type="button"
-                  title="收起阅读器"
+                  onClick={() => setReaderOpen(true)}
+                  title="展开阅读器"
+                  aria-label="展开阅读器"
+                  className="hidden md:flex h-7 w-7 items-center justify-center rounded-md border border-line bg-paper text-ink-muted hover:text-teal-archive cursor-pointer"
                 >
-                  <PanelLeftClose size={17} />
+                  <BookOpen size={15} />
                 </button>
               )}
-            </div>
-          </div>
-          {readerTocOpen ? (
-            <nav className="reader-toc" aria-label="目录">
-              <header>
-                <strong>目录</strong>
-                <span>{readerBook?.chapters.length ?? 0} 章</span>
-              </header>
-              <div className="reader-toc-list">
-                {readerBook?.chapters.map((item) => (
+
+              <nav
+                aria-label="分析视图"
+                className="flex items-center gap-1 overflow-x-auto"
+              >
+                {(
+                  [
+                    ["graph", "人物图谱", Users],
+                    ["timeline", "时间线", Clock3],
+                    ["chapters", "章节线", ListTree],
+                    ["clues", "线索板", GitBranch],
+                  ] as const
+                ).map(([view, label, Icon]) => (
                   <button
-                    aria-current={
-                      item.number === readerChapterNumber ? "page" : undefined
-                    }
-                    className={
-                      item.number === readerChapterNumber ? "active" : ""
-                    }
-                    key={item.number}
-                    onClick={() => {
-                      moveReader(item.number);
-                      setReaderTocOpen(false);
-                    }}
+                    key={view}
                     type="button"
+                    onClick={() => setMainView(view)}
+                    className={cn(
+                      "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer",
+                      mainView === view
+                        ? "bg-teal-soft text-teal-archive"
+                        : "text-ink-muted hover:bg-paper-muted hover:text-ink",
+                    )}
                   >
-                    <span
-                      title={
-                        item.structural_path.slice(0, -1).join(" › ") ||
-                        `第 ${item.number} 章`
-                      }
-                    >
-                      {item.structural_path.slice(0, -1).join(" › ") ||
-                        `第 ${item.number} 章`}
-                    </span>
-                    <strong>{item.title || `第 ${item.number} 章`}</strong>
+                    <Icon size={14} />
+                    <span>{label}</span>
                   </button>
                 ))}
-              </div>
-            </nav>
-          ) : (
-            <>
-              {readerSettingsOpen && (
-                <ReaderSettings
-                  preferences={readerPreferences}
-                  onChange={setReaderPreferences}
-                />
+              </nav>
+
+              <div className="flex-1" />
+
+              {mainView === "graph" && (
+                <button
+                  type="button"
+                  onClick={() => graphHandleRef.current?.focusSelected()}
+                  title="聚焦当前人物"
+                  aria-label="聚焦当前人物"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-paper-muted hover:text-teal-archive cursor-pointer"
+                >
+                  <Focus size={15} />
+                </button>
               )}
-              <div className="reader-chapter-nav">
+
+              {/* 平板端抽屉唤起按钮 */}
+              <button
+                type="button"
+                onClick={() => setTabletInspectorOpen((prev) => !prev)}
+                title="打开详情与助手面板"
+                aria-label="打开详情与助手面板"
+                className="hidden md:flex xl:hidden h-7 items-center gap-1 rounded-md border border-line bg-paper px-2 text-xs font-medium text-ink hover:border-teal-archive cursor-pointer"
+              >
+                <MessageSquareText size={14} className="text-teal-archive" />
+                <span>详情</span>
+              </button>
+
+              {/* 桌面端折叠后重新展开按钮 */}
+              {!inspectorOpen && (
                 <button
-                  disabled={!readerBook || readerChapterNumber <= 1}
-                  onClick={() => moveReader(readerChapterNumber - 1)}
                   type="button"
-                  aria-label="上一章"
+                  onClick={() => setInspectorOpen(true)}
+                  title="展开分析面板"
+                  aria-label="展开分析面板"
+                  className="hidden xl:flex h-7 w-7 items-center justify-center rounded-md border border-line bg-paper text-ink-muted hover:text-teal-archive cursor-pointer"
                 >
-                  <ChevronLeft size={16} />
+                  <MessageSquareText size={15} />
                 </button>
-                <div>
-                  <span>
-                    {readerChapter ? `第 ${readerChapter.number} 章` : "—"}
-                  </span>
-                  <strong>
-                    {readerChapter?.title ??
-                      (readerState === "loading" ? "正在读取…" : "无可读章节")}
-                  </strong>
-                </div>
-                <button
-                  disabled={
-                    !readerBook || readerChapterNumber >= readerMaxChapter
-                  }
-                  onClick={() => moveReader(readerChapterNumber + 1)}
-                  type="button"
-                  aria-label="下一章"
-                >
-                  <ChevronRight size={16} />
-                </button>
+              )}
+            </div>
+
+            <AnalysisStatusBanner
+              analysis={analysis}
+              state={analysisState}
+              retrying={retryingAnalysis}
+              onRetry={() => void retryAnalysis()}
+            />
+
+            {analysisState === "error" ? (
+              <div className="flex flex-1 items-center justify-center p-6">
+                <EmptyState
+                  title="结构化分析读取失败"
+                  description={analysisError}
+                />
               </div>
-              <article className="reader-copy" ref={readerCopyRef}>
-                {readerChapter ? (
-                  <>
-                    {readerChapter.structural_path.length > 1 && (
-                      <p className="reader-structure-path">
-                        {readerChapter.structural_path.slice(0, -1).join(" › ")}
-                      </p>
-                    )}
-                    {readerChapter.title && <h1>{readerChapter.title}</h1>}
-                    {readerBlocks.map((block, index) => (
-                      <ReaderBlockContent
-                        block={block}
-                        index={index}
-                        key={`${block.type}-${index}-${block.text.slice(0, 20)}`}
-                      />
-                    ))}
-                  </>
-                ) : (
-                  <EmptyMessage
-                    title={
-                      readerState === "loading"
-                        ? "正在读取正文"
-                        : "正文暂不可用"
-                    }
-                    detail={
-                      readerState === "loading"
-                        ? "正在加载这本书的章节。"
-                        : readerError || "这本书还没有可用的正文版本。"
-                    }
-                  />
-                )}
-              </article>
-            </>
-          )}
-          <div className="reader-footer">
-            <span>
-              阅读进度{" "}
-              {readerBook
-                ? Math.round((readerChapterNumber / readerMaxChapter) * 100)
-                : 0}
-              %
-            </span>
-            <span>
-              第 {readerBook ? readerChapterNumber : 0} /{" "}
-              {readerBook ? readerMaxChapter : 0} 章
-            </span>
-          </div>
-        </aside>
-
-        <div
-          aria-label="调整阅读区宽度"
-          aria-orientation="vertical"
-          aria-valuemax={90}
-          aria-valuemin={5}
-          aria-valuenow={Math.round(readerPanelRatio * 100)}
-          aria-valuetext={`阅读区占工作台 ${Math.round(readerPanelRatio * 100)}%`}
-          className="reader-resize-handle"
-          onKeyDown={resizeReaderWithKeyboard}
-          onLostPointerCapture={finishReaderResize}
-          onPointerCancel={finishReaderResize}
-          onPointerDown={beginReaderResize}
-          onPointerMove={(event) => {
-            if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-            updateReaderPanelRatio(event.clientX);
-          }}
-          onPointerUp={finishReaderResize}
-          role="separator"
-          tabIndex={0}
-          title="拖动调整阅读区宽度"
-        />
-
-        <section className="database-panel">
-          <div className="database-toolbar">
-            {!readerOpen && (
-              <button
-                className="icon-button"
-                onClick={() => setReaderOpen(true)}
-                type="button"
-                title="展开阅读器"
-              >
-                <BookOpen size={18} />
-              </button>
-            )}
-            <nav className="view-tabs" aria-label="分析视图">
-              <button
-                className={mainView === "graph" ? "active" : ""}
-                onClick={() => setMainView("graph")}
-                type="button"
-              >
-                <Users size={16} />
-                人物图谱
-              </button>
-              <button
-                className={mainView === "timeline" ? "active" : ""}
-                onClick={() => setMainView("timeline")}
-                type="button"
-              >
-                <Clock3 size={16} />
-                时间线
-              </button>
-              <button
-                className={mainView === "chapters" ? "active" : ""}
-                onClick={() => setMainView("chapters")}
-                type="button"
-              >
-                <ListTree size={16} />
-                章节线
-              </button>
-              <button
-                className={mainView === "clues" ? "active" : ""}
-                onClick={() => setMainView("clues")}
-                type="button"
-              >
-                <GitBranch size={16} />
-                线索板
-              </button>
-            </nav>
-            <div className="toolbar-spacer" />
-            <button
-              className="icon-button"
-              type="button"
-              title="聚焦当前人物"
-            >
-              <Focus size={18} />
-            </button>
-            {!inspectorOpen && (
-              <button
-                className="icon-button"
-                onClick={() => setInspectorOpen(true)}
-                type="button"
-                title="展开分析面板"
-              >
-                <MessageSquareText size={18} />
-              </button>
-            )}
-          </div>
-
-          <AnalysisStatus
-            analysis={analysis}
-            state={analysisState}
-            retrying={retryingAnalysis}
-            onRetry={retryAnalysis}
-          />
-
-          {analysisState === "error" && (
-            <EmptyMessage title="结构化分析读取失败" detail={analysisError} />
-          )}
-
-          {analysisState !== "error" && mainView === "graph" && (
-            <div className="graph-view">
-              <div className="graph-context">
-                <div>
-                  <span>当前作品</span>
-                  <strong>{readerBook?.work_title ?? "—"}</strong>
-                </div>
-                {relationKindGroups.length > 0 && (
-                  <div className="relation-filters">
-                    <Filter size={14} />
-                    {relationKindGroups.map(({ category, kinds }) => (
-                      <button
-                        key={category}
-                        className={
-                          kinds.every((kind) => visibleKinds.has(kind))
-                            ? `relation-${category} active`
-                            : ""
-                        }
-                        onClick={() => toggleRelationKinds(kinds)}
-                        type="button"
-                      >
-                        {relationKindName(category)}
-                      </button>
-                    ))}
+            ) : mainView === "graph" ? (
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                {/* 图谱筛选与图例条 */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface/75 px-3.5 py-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-ink-subtle">
+                      <Filter size={12} />
+                      <span>关系筛选</span>
+                    </span>
+                    {relationKindGroups.map(({ category, kinds }) => {
+                      const active = kinds.every((kind) => visibleKinds.has(kind));
+                      return (
+                        <button
+                          key={category}
+                          type="button"
+                          onClick={() => toggleRelationKinds(kinds)}
+                          className={cn(
+                            "rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer",
+                            active
+                              ? "border-teal-archive/40 bg-teal-soft text-teal-archive"
+                              : "border-line bg-surface text-ink-subtle hover:text-ink",
+                          )}
+                        >
+                          {relationKindName(category)}
+                        </button>
+                      );
+                    })}
                   </div>
-                )}
-              </div>
-              {analysis && analysis.graph.nodes.length > 0 ? (
-                <>
+
+                  <div className="hidden sm:flex items-center gap-3 text-[11px] text-ink-muted">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-0.5 w-4 bg-ink-muted" />
+                      <span>已确认</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-0 w-4 border-t-2 border-dashed border-ink-muted" />
+                      <span>推测</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-0 w-4 border-t-2 border-dotted border-crimson" />
+                      <span>存疑</span>
+                    </span>
+                  </div>
+                </div>
+
+                {analysis && analysis.graph.nodes.length > 0 ? (
                   <CharacterGraph
+                    ref={graphHandleRef}
                     nodes={analysis.graph.nodes}
                     edges={analysis.graph.edges}
                     chapter={chapter}
                     visibleKinds={visibleKinds}
                     selectedId={selection?.id ?? null}
                     onSelect={handleGraphSelect}
+                    onClearSelection={() => setSelection(null)}
                   />
-                  <div className="graph-legend">
-                    <span>
-                      <i className="legend-confirmed" />
-                      已确认
-                    </span>
-                    <span>
-                      <i className="legend-inferred" />
-                      推测
-                    </span>
-                    <span>
-                      <i className="legend-disputed" />
-                      存疑
-                    </span>
-                  </div>
-                </>
-              ) : (
-                <EmptyMessage
-                  title="暂无人物关系"
-                  detail={analysisEmptyDetail(analysis)}
-                />
-              )}
-            </div>
-          )}
-
-          {analysisState !== "error" && mainView === "timeline" && (
-            <TimelineView
-              items={analysis?.timeline ?? []}
-              detail={analysisEmptyDetail(analysis)}
-            />
-          )}
-          {analysisState !== "error" && mainView === "chapters" && (
-            <ChapterView
-              items={analysis?.chapters ?? []}
-              book={readerBook}
-              detail={analysisEmptyDetail(analysis)}
-            />
-          )}
-          {analysisState !== "error" && mainView === "clues" && (
-            <ClueView
-              items={visibleEvidence}
-              detail={analysisEmptyDetail(analysis)}
-            />
-          )}
-        </section>
-
-        <aside className="inspector-panel" aria-label="分析面板">
-          <div className="inspector-tabs">
-            <button
-              className={inspectorTab === "details" ? "active" : ""}
-              onClick={() => setInspectorTab("details")}
-              type="button"
-            >
-              详情
-            </button>
-            <button
-              className={inspectorTab === "evidence" ? "active" : ""}
-              onClick={() => setInspectorTab("evidence")}
-              type="button"
-            >
-              证据 <span>{visibleEvidence.length}</span>
-            </button>
-            <button
-              className={inspectorTab === "assistant" ? "active" : ""}
-              onClick={() => setInspectorTab("assistant")}
-              type="button"
-            >
-              <Sparkles size={14} />
-              助手
-            </button>
-            <button
-              className="icon-button compact inspector-close"
-              onClick={() => setInspectorOpen(false)}
-              type="button"
-              title="收起分析面板"
-            >
-              <PanelRightClose size={17} />
-            </button>
-          </div>
-
-          {inspectorTab === "details" && (
-            <div className="inspector-content">
-              {selectedCharacter && analysis ? (
-                <CharacterDetails
-                  character={selectedCharacter}
-                  edges={analysis.graph.edges}
-                  nodes={analysis.graph.nodes}
-                  chapter={chapter}
-                />
-              ) : selectedRelation && analysis ? (
-                <RelationDetails
-                  relation={selectedRelation}
-                  nodes={analysis.graph.nodes}
-                />
-              ) : (
-                <EmptyMessage
-                  title="暂无可查看对象"
-                  detail={analysisEmptyDetail(analysis)}
-                />
-              )}
-            </div>
-          )}
-
-          {inspectorTab === "evidence" && (
-            <div className="inspector-content evidence-list">
-              <div className="section-kicker">
-                <FileCheck2 size={15} />
-                截至第 {chapter} 章可见
-              </div>
-              {visibleEvidence.length > 0 ? (
-                visibleEvidence.map((evidence) => (
-                  <button
-                    className="evidence-item"
-                    key={evidence.id}
-                    type="button"
-                  >
-                    <div>
-                      <span
-                        className={`evidence-state state-${evidence.status}`}
-                      >
-                        {evidence.status}
-                      </span>
-                      <small>
-                        第 {evidence.first_chapter} 章 ·{" "}
-                        {evidence.source_type}
-                      </small>
-                    </div>
-                    <strong>{evidence.title}</strong>
-                    <p>{evidence.summary}</p>
-                  </button>
-                ))
-              ) : (
-                <EmptyMessage
-                  title="暂无证据"
-                  detail={analysisEmptyDetail(analysis)}
-                />
-              )}
-            </div>
-          )}
-
-          {inspectorTab === "assistant" && (
-            <div className="assistant-pane">
-              <div className="assistant-context">
-                <Bot size={16} />
-                <div>
-                  <strong>{readerBook?.work_title ?? "本书"}助手</strong>
-                  <span>只使用第 1 至 {chapter} 章的结构化数据</span>
-                </div>
-              </div>
-              <div className="assistant-messages">
-                {messages.length === 0 && (
-                  <div className="assistant-message assistant">
-                    我会基于这本书当前已经生成的结构化证据回答，不会调用演示档案。
+                ) : (
+                  <div className="flex flex-1 items-center justify-center p-6">
+                    <EmptyState
+                      icon={<Users size={20} />}
+                      title="暂无人物关系图谱"
+                      description={analysisEmptyDetail(analysis)}
+                    />
                   </div>
                 )}
-                {messages.map((message, index) => (
-                  <div
-                    className={`assistant-message ${message.role}`}
-                    key={`${message.role}-${index}`}
-                  >
-                    {message.text}
-                  </div>
-                ))}
               </div>
-              <form className="assistant-form" onSubmit={askAssistant}>
-                <input
-                  value={question}
-                  disabled={!readerBook}
-                  onChange={(event) => setQuestion(event.target.value)}
-                  placeholder="询问当前人物、关系或矛盾"
-                />
-                <button
-                  disabled={!readerBook}
-                  type="submit"
-                  aria-label="发送问题"
-                >
-                  <Send size={16} />
-                </button>
-              </form>
+            ) : mainView === "timeline" ? (
+              <TimelineView
+                items={analysis?.timeline ?? []}
+                detail={analysisEmptyDetail(analysis)}
+                onJumpChapter={jumpToChapterAndRead}
+              />
+            ) : mainView === "chapters" ? (
+              <ChapterView
+                items={analysis?.chapters ?? []}
+                book={readerBook}
+                detail={analysisEmptyDetail(analysis)}
+                onJumpChapter={jumpToChapterAndRead}
+              />
+            ) : (
+              <ClueView
+                items={visibleEvidence}
+                detail={analysisEmptyDetail(analysis)}
+                onJumpChapter={jumpToChapterAndRead}
+              />
+            )}
+          </section>
+        )}
+
+        {/* 右侧审查面板：桌面常驻 / 手机作为第三个页签 */}
+        {!readerFocused && (inspectorOpen || mobilePane === "inspector") && (
+          <InspectorPanel
+            tab={inspectorTab}
+            onTabChange={setInspectorTab}
+            onClose={() => setInspectorOpen(false)}
+            analysis={analysis}
+            readerBook={readerBook}
+            chapter={chapter}
+            selectedCharacter={selectedCharacter}
+            selectedRelation={selectedRelation}
+            visibleEvidence={visibleEvidence}
+            onSelectEntity={(next) => {
+              setSelection(next);
+              setInspectorTab("details");
+            }}
+            onJumpChapter={jumpToChapterAndRead}
+            question={question}
+            onQuestionChange={setQuestion}
+            messages={messages}
+            onAskAssistant={askAssistant}
+            className={cn(
+              mobilePane === "inspector"
+                ? "flex md:hidden xl:flex"
+                : "hidden xl:flex",
+              !inspectorOpen && "xl:hidden",
+            )}
+          />
+        )}
+
+        {/* 平板端（769px~1180px）右侧滑出抽屉 */}
+        {!readerFocused && tabletInspectorOpen && (
+          <div
+            className="fixed inset-0 z-40 hidden md:flex xl:hidden justify-end bg-ink/35 backdrop-blur-[1px]"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) {
+                setTabletInspectorOpen(false);
+              }
+            }}
+          >
+            <div className="relative flex h-full w-96 max-w-[90vw] flex-col bg-surface shadow-2xl">
+              <button
+                type="button"
+                onClick={() => setTabletInspectorOpen(false)}
+                aria-label="关闭侧滑详情"
+                className="absolute right-2.5 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-paper-muted hover:text-ink cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+              <InspectorPanel
+                tab={inspectorTab}
+                onTabChange={setInspectorTab}
+                onClose={() => setTabletInspectorOpen(false)}
+                analysis={analysis}
+                readerBook={readerBook}
+                chapter={chapter}
+                selectedCharacter={selectedCharacter}
+                selectedRelation={selectedRelation}
+                visibleEvidence={visibleEvidence}
+                onSelectEntity={(next) => {
+                  setSelection(next);
+                  setInspectorTab("details");
+                }}
+                onJumpChapter={(target) => {
+                  jumpToChapterAndRead(target);
+                  setTabletInspectorOpen(false);
+                }}
+                question={question}
+                onQuestionChange={setQuestion}
+                messages={messages}
+                onAskAssistant={askAssistant}
+                className="border-l-0"
+              />
             </div>
-          )}
-
-          {inspectorTab !== "assistant" && (
-            <button
-              className="assistant-entry"
-              onClick={() => setInspectorTab("assistant")}
-              type="button"
-            >
-              <Sparkles size={15} />
-              <span>询问本书助手</span>
-              <kbd>⌘ ↵</kbd>
-            </button>
-          )}
-        </aside>
+          </div>
+        )}
       </div>
-    </main>
-  );
-}
 
-function normalizeReaderPanelRatio(value: number): number {
-  if (!Number.isFinite(value)) return DEFAULT_READER_PANEL_RATIO;
-  return Math.min(0.9, Math.max(0.05, value));
-}
-
-function normalizeReaderPreferences(value: unknown): ReaderPreferences {
-  const candidate =
-    value && typeof value === "object"
-      ? (value as Partial<ReaderPreferences>)
-      : {};
-  const clamp = (number: unknown, minimum: number, maximum: number, fallback: number) =>
-    typeof number === "number" && Number.isFinite(number)
-      ? Math.min(maximum, Math.max(minimum, number))
-      : fallback;
-  const theme =
-    candidate.theme === "light" ||
-    candidate.theme === "sepia" ||
-    candidate.theme === "dark"
-      ? candidate.theme
-      : defaultReaderPreferences.theme;
-  return {
-    font_size: Math.round(
-      clamp(candidate.font_size, 14, 22, defaultReaderPreferences.font_size),
-    ),
-    line_height: clamp(
-      candidate.line_height,
-      1.5,
-      2.4,
-      defaultReaderPreferences.line_height,
-    ),
-    content_width: Math.round(
-      clamp(
-        candidate.content_width,
-        520,
-        900,
-        defaultReaderPreferences.content_width,
-      ),
-    ),
-    theme,
-  };
-}
-
-function normalizedReaderBlocks(
-  blocks: ReaderBlock[] | undefined,
-  text: string,
-): ReaderBlock[] {
-  if (blocks?.length) return blocks;
-  return text
-    .replace(/\r\n?/g, "\n")
-    .split(/\n\s*\n+|\n/)
-    .map((paragraph) => paragraph.trim())
-    .filter(Boolean)
-    .map((paragraph) => ({ type: "paragraph", text: paragraph }));
-}
-
-function normalizeReaderBook(book: ReaderBook): ReaderBook {
-  return {
-    ...book,
-    chapters: (book.chapters ?? []).map((item) => ({
-      ...item,
-      blocks: item.blocks ?? [],
-      structural_path: item.structural_path ?? [],
-    })),
-  };
-}
-
-function ReaderBlockContent({
-  block,
-  index,
-}: {
-  block: ReaderBlock;
-  index: number;
-}) {
-  if (block.type === "divider") {
-    return <hr className="reader-divider" aria-label="原文分隔符" />;
-  }
-  if (block.type === "heading") {
-    return <h2 className="reader-section-heading">{block.text}</h2>;
-  }
-  if (block.type === "quote") {
-    return <blockquote className="reader-quote">{block.text}</blockquote>;
-  }
-  if (block.type === "pre") {
-    return <pre className="reader-preformatted">{block.text}</pre>;
-  }
-  if (block.type === "figure") {
-    return (
-      <figure className="reader-figure">
-        <div aria-hidden="true">图</div>
-        <figcaption>{block.alt || block.text || "原书插图"}</figcaption>
-      </figure>
-    );
-  }
-  if (block.type === "pagebreak") {
-    return (
-      <span
-        className="reader-pagebreak"
-        data-page-label={block.text}
-        aria-hidden="true"
-      />
-    );
-  }
-  const languageClass = /[\u3400-\u9fff]/.test(block.text)
-    ? `reader-block chinese${block.semantic_type?.includes("note") ? " reader-note" : ""}`
-    : `reader-block${block.semantic_type?.includes("note") ? " reader-note" : ""}`;
-  return (
-    <p className={languageClass} data-reader-block={index + 1}>
-      {block.text}
-    </p>
-  );
-}
-
-function ReaderSettings({
-  preferences,
-  onChange,
-}: {
-  preferences: ReaderPreferences;
-  onChange: (preferences: ReaderPreferences) => void;
-}) {
-  const update = (change: Partial<ReaderPreferences>) =>
-    onChange(normalizeReaderPreferences({ ...preferences, ...change }));
-  return (
-    <section className="reader-settings" aria-label="阅读设置">
-      <label>
-        <span>字号</span>
-        <input
-          type="range"
-          min="14"
-          max="22"
-          value={preferences.font_size}
-          onChange={(event) => update({ font_size: Number(event.target.value) })}
-        />
-        <output>{preferences.font_size}px</output>
-      </label>
-      <label>
-        <span>行距</span>
-        <input
-          type="range"
-          min="1.5"
-          max="2.4"
-          step="0.1"
-          value={preferences.line_height}
-          onChange={(event) => update({ line_height: Number(event.target.value) })}
-        />
-        <output>{preferences.line_height.toFixed(1)}</output>
-      </label>
-      <label>
-        <span>版心</span>
-        <input
-          type="range"
-          min="520"
-          max="900"
-          step="20"
-          value={preferences.content_width}
-          onChange={(event) =>
-            update({ content_width: Number(event.target.value) })
-          }
-        />
-        <output>{preferences.content_width}px</output>
-      </label>
-      <div className="reader-theme-options" aria-label="阅读主题">
+      {/* 手机端底部三标签切换栏 */}
+      <nav
+        aria-label="移动端工作台切换"
+        className="flex md:hidden h-13 shrink-0 items-center justify-around border-t border-line bg-surface px-2"
+      >
         {(
           [
-            ["light", "浅色"],
-            ["sepia", "米色"],
-            ["dark", "深色"],
+            ["reader", "正文阅读", BookOpen],
+            ["analysis", "图谱与线索", Users],
+            ["inspector", "详情与助手", MessageSquareText],
           ] as const
-        ).map(([theme, label]) => (
-          <button
-            className={preferences.theme === theme ? "active" : ""}
-            key={theme}
-            onClick={() => update({ theme })}
-            type="button"
-          >
-            <i className={`reader-theme-swatch ${theme}`} />
-            {label}
-          </button>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function AnalysisStatus({
-  analysis,
-  state,
-  retrying,
-  onRetry,
-}: {
-  analysis: WorkbenchAnalysis | null;
-  state: LoadState;
-  retrying: boolean;
-  onRetry: () => void;
-}) {
-  const progress = analysis?.progress ?? 0;
-  const status =
-    state === "loading"
-      ? "读取分析状态"
-      : statusNames[analysis?.status ?? ""] ?? analysis?.status ?? "尚未开始";
-  const stage =
-    stageNames[analysis?.stage ?? ""] ?? analysis?.stage ?? "等待任务信息";
-  return (
-    <div className="workbench-analysis-status" aria-live="polite">
-      <div>
-        <span>{status}</span>
-        <span className="workbench-analysis-actions">
-          {analysis?.status === "waiting_structure_review" &&
-            analysis.can_manage_retry && (
-              <Link href="/library/import">复核章节结构</Link>
-            )}
-          {(analysis?.status === "failed" ||
-            analysis?.status === "waiting_configuration") &&
-            analysis?.can_manage_retry &&
-            analysis.job_id && (
-              <button
-                disabled={retrying}
-                onClick={onRetry}
-                type="button"
-              >
-                {retrying
-                  ? "正在重新分析…"
-                  : "重新分析"}
-              </button>
-            )}
-          <strong>{progress}%</strong>
-        </span>
-      </div>
-      <div className="progress-track">
-        <i style={{ width: `${progress}%` }} />
-      </div>
-      <small>{stage}</small>
-      {analysis?.stage_detail &&
-        (analysis.status === "running" || analysis.status === "failed") && (
-        <small>
-          {analysis.stage_detail}
-          {analysis.current_call_id
-            ? ` · ${analysis.current_call_id}`
-            : ""}
-          {analysis.response_chars > 0
-            ? ` · 已接收 ${analysis.response_chars.toLocaleString()} 字符`
-            : ""}
-          {analysis.content_idle_seconds > 0
-            ? ` · ${analysis.content_idle_seconds} 秒无新增内容`
-            : ""}
-        </small>
-      )}
-      {analysis?.retry_hint && (
-        <small className="analysis-retry-hint">{analysis.retry_hint}</small>
-      )}
-    </div>
-  );
-}
-
-function CharacterDetails({
-  character,
-  edges,
-  nodes,
-  chapter,
-}: {
-  character: GraphNode;
-  edges: GraphEdge[];
-  nodes: GraphNode[];
-  chapter: number;
-}) {
-  const related = edges.filter(
-    (relation) =>
-      relation.first_chapter <= chapter &&
-      (relation.source === character.id || relation.target === character.id),
-  );
-  const names = new Map(nodes.map((item) => [item.id, item.name]));
-  return (
-    <>
-      <div className="entity-heading">
-        <div className={`entity-avatar avatar-${character.group}`}>
-          {character.name.slice(0, 1)}
-        </div>
-        <div>
-          <span>{character.role || "人物"}</span>
-          <h2>{character.name}</h2>
-        </div>
-      </div>
-      <p className="entity-description">
-        {character.description || "暂无人物描述。"}
-      </p>
-      <div className="confidence-row">
-        <span>身份状态</span>
-        <strong>
-          <i />
-          {graphStatusName(character.group)}
-        </strong>
-      </div>
-      <section className="detail-section">
-        <h3>
-          直接关系 <span>{related.length}</span>
-        </h3>
-        {related.map((relation) => {
-          const otherId =
-            relation.source === character.id
-              ? relation.target
-              : relation.source;
+        ).map(([pane, label, Icon]) => {
+          const active = mobilePane === pane;
           return (
-            <div className="relation-row" key={relation.id}>
-              <span
-                className={`relation-mark relation-${relationCategory(relation.kind)}`}
-              />
-              <div>
-                <strong>
-                  {relation.label} · {names.get(otherId) ?? "未知人物"}
-                </strong>
-                <small>
-                  {graphStatusName(relation.status)}{" "}
-                  · 第 {relation.first_chapter} 章
-                </small>
-              </div>
-            </div>
+            <button
+              key={pane}
+              type="button"
+              onClick={() => setMobilePane(pane)}
+              className={cn(
+                "flex flex-1 flex-col items-center justify-center gap-0.5 py-1 text-[11px] font-medium transition-colors cursor-pointer",
+                active ? "text-teal-archive font-semibold" : "text-ink-muted",
+              )}
+            >
+              <Icon size={17} />
+              <span>{label}</span>
+            </button>
           );
         })}
-      </section>
-    </>
-  );
-}
+      </nav>
 
-function RelationDetails({
-  relation,
-  nodes,
-}: {
-  relation: GraphEdge;
-  nodes: GraphNode[];
-}) {
-  const source = nodes.find((item) => item.id === relation.source);
-  const target = nodes.find((item) => item.id === relation.target);
-  return (
-    <>
-      <div className="section-kicker">
-        <GitBranch size={15} />
-        人物关系
-      </div>
-      <div className="relation-title">
-        <strong>{source?.name ?? "未知人物"}</strong>
-        <span>{relation.label}</span>
-        <strong>{target?.name ?? "未知人物"}</strong>
-      </div>
-      <div className="confidence-row">
-        <span>关系状态</span>
-        <strong>
-          <i />
-          {graphStatusName(relation.status)}
-        </strong>
-      </div>
-      <section className="detail-section">
-        <h3>证据来源</h3>
-        <p className="evidence-quote">
-          {relation.evidence || "暂无已核验的直接引文。"}
-        </p>
-      </section>
-    </>
-  );
-}
-
-function TimelineView({
-  items,
-  detail,
-}: {
-  items: WorkbenchAnalysis["timeline"];
-  detail: string;
-}) {
-  return (
-    <div className="data-view">
-      <div className="data-view-header">
-        <div>
-          <span>双时间轴</span>
-          <h2>案情发生与叙事揭示</h2>
-        </div>
-      </div>
-      {items.length > 0 ? (
-        <div className="timeline-list">
-          {items.map((item, index) => (
-            <div
-              className="timeline-row"
-              key={`${item.chapter}-${item.sequence}-${index}`}
+      {/* 防剧透二次确认弹窗 */}
+      <Dialog
+        open={Boolean(spoilerPrompt)}
+        onClose={() => setSpoilerPrompt(null)}
+        title={
+          spoilerPrompt?.kind === "truth"
+            ? "确认进入真相模式？"
+            : "确认查看后续章节信息？"
+        }
+        description={
+          spoilerPrompt?.kind === "truth"
+            ? "真相模式会显示全书身份、动机和案件结论。"
+            : `你的阅读进度目前停留在第 ${readerChapterNumber} 章，确定查看第 ${spoilerPrompt?.targetChapter ?? chapter} 章的档案信息吗？`
+        }
+      >
+        <div className="px-5 py-4">
+          <div className="flex items-start gap-2.5 rounded-xl border border-crimson/25 bg-crimson-soft/65 p-3 text-xs text-crimson">
+            <ShieldAlert size={16} className="mt-0.5 shrink-0" />
+            <span>你可以随时点击顶部“退出真相”或拖回进度滑块，恢复按当前阅读章节显示。</span>
+          </div>
+          <div className="mt-5 flex items-center justify-end gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setSpoilerPrompt(null)}
             >
-              <div className="timeline-marker">
-                <span>{item.story_time || `顺序 ${item.sequence}`}</span>
-                <i />
-              </div>
-              <div>
-                <small>
-                  第 {item.chapter} 章
-                  {item.narrative_time ? ` · ${item.narrative_time}` : ""}
-                </small>
-                <strong>{item.summary}</strong>
-              </div>
-            </div>
-          ))}
+              取消
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={confirmSpoilerPrompt}
+            >
+              确认查看
+            </Button>
+          </div>
         </div>
-      ) : (
-        <EmptyMessage title="暂无时间线事件" detail={detail} />
-      )}
-    </div>
+      </Dialog>
+    </main>
   );
-}
-
-function ChapterView({
-  items,
-  book,
-  detail,
-}: {
-  items: WorkbenchAnalysis["chapters"];
-  book: ReaderBook | null;
-  detail: string;
-}) {
-  return (
-    <div className="data-view">
-      <div className="data-view-header">
-        <div>
-          <span>章节认知快照</span>
-          <h2>读到这里，我们知道什么</h2>
-        </div>
-      </div>
-      {items.length > 0 ? (
-        <div className="chapter-grid">
-          {items.map((item) => (
-            <div className="chapter-item" key={item.chapter}>
-              <span>CH. {String(item.chapter).padStart(2, "0")}</span>
-              <strong>
-                {book?.chapters.find(
-                  (chapter) => chapter.number === item.chapter,
-                )?.title ?? `第 ${item.chapter} 章`}
-              </strong>
-              <p>{item.summary}</p>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <EmptyMessage title="暂无章节快照" detail={detail} />
-      )}
-    </div>
-  );
-}
-
-function ClueView({
-  items,
-  detail,
-}: {
-  items: WorkbenchAnalysis["evidence"];
-  detail: string;
-}) {
-  return (
-    <div className="data-view">
-      <div className="data-view-header">
-        <div>
-          <span>线索生命周期</span>
-          <h2>支持、反驳与最终回收</h2>
-        </div>
-      </div>
-      {items.length > 0 ? (
-        <div className="clue-board">
-          {items.map((item) => (
-            <div className="clue-record" key={item.id}>
-              <div>
-                <span>第 {item.first_chapter} 章</span>
-                <b className={`evidence-state state-${item.status}`}>
-                  {item.status}
-                </b>
-              </div>
-              <h3>{item.title}</h3>
-              <p>{item.summary}</p>
-              <footer>
-                <span>来源：{item.source_type}</span>
-              </footer>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <EmptyMessage title="暂无线索" detail={detail} />
-      )}
-    </div>
-  );
-}
-
-function EmptyMessage({ title, detail }: { title: string; detail: string }) {
-  return (
-    <div className="workbench-empty">
-      <strong>{title}</strong>
-      <p>{detail}</p>
-    </div>
-  );
-}
-
-function analysisEmptyDetail(analysis: WorkbenchAnalysis | null): string {
-  if (!analysis) return "正在读取这本书的分析状态。";
-  if (analysis.status === "waiting_configuration") {
-    return "分析任务正在等待模型配置，配置可用后会自动继续。";
-  }
-  if (analysis.status === "failed") {
-    return analysis.error || "分析任务失败，请检查任务日志后重试。";
-  }
-  if (analysis.status === "queued" || analysis.status === "running") {
-    return `结构化分析当前为 ${analysis.progress}%，数据生成后会自动显示在这里。`;
-  }
-  return "这本书在当前阅读章节之前还没有对应的结构化数据。";
 }
