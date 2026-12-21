@@ -4,7 +4,6 @@ from sqlalchemy.orm import Session
 
 from ..analysis_views import workbench_analysis
 from ..database import get_session
-from ..demo import EDGES, NODES, WORKS
 from ..models import (
     BookImport,
     CaseRecord,
@@ -15,11 +14,12 @@ from ..models import (
     User,
     Work,
 )
-from ..parsers import ensure_chapter_blocks
+from ..reader_views import reader_chapter, reader_response
 from ..schemas import (
     GraphEdge,
     GraphNode,
     GraphSnapshot,
+    ReaderChapter,
     ReaderResponse,
     WorkbenchAnalysisResponse,
     WorkSummary,
@@ -30,10 +30,7 @@ router = APIRouter(prefix="/works", tags=["public works"])
 
 
 def work_tags(work: Work) -> list[str]:
-    if work.tags:
-        return list(work.tags)
-    demo = next((item for item in WORKS if item.slug == work.slug), None)
-    return list(demo.tags) if demo else []
+    return list(work.tags or [])
 
 
 def work_summary(work: Work, session: Session) -> WorkSummary:
@@ -78,9 +75,7 @@ def list_works(session: Session = Depends(get_session)) -> list[WorkSummary]:
             .order_by(Work.updated_at.desc())
         )
     )
-    summaries = [work_summary(work, session) for work in database_works]
-    known_slugs = {item.slug for item in summaries}
-    return summaries + [item for item in WORKS if item.slug not in known_slugs]
+    return [work_summary(work, session) for work in database_works]
 
 
 @router.get("/{slug}", response_model=WorkSummary)
@@ -90,10 +85,7 @@ def get_work(slug: str, session: Session = Depends(get_session)) -> WorkSummary:
     )
     if work is not None:
         return work_summary(work, session)
-    demo = next((item for item in WORKS if item.slug == slug), None)
-    if demo is None:
-        raise HTTPException(status_code=404, detail="作品不存在")
-    return demo
+    raise HTTPException(status_code=404, detail="作品不存在")
 
 
 @router.get(
@@ -106,6 +98,15 @@ def get_reader(
     edition_id: str | None = None,
     session: Session = Depends(get_session),
 ) -> ReaderResponse:
+    work, edition, book_import = public_reader_source(slug, edition_id, session)
+    return reader_response(work, edition, book_import)
+
+
+def public_reader_source(
+    slug: str,
+    edition_id: str | None,
+    session: Session,
+) -> tuple[Work, Edition, BookImport]:
     work = session.scalar(
         select(Work).where(Work.slug == slug, Work.visibility == "public")
     )
@@ -129,25 +130,25 @@ def get_reader(
     )
     if book_import is None:
         raise HTTPException(status_code=404, detail="版本正文不可用")
-    return ReaderResponse(
-        work_id=work.id,
-        work_slug=work.slug,
-        work_title=work.title,
-        author=work.author,
-        edition_id=edition.id,
-        edition_title=edition.title,
-        language=edition.language,
-        visibility=edition.visibility,
-        chapters=[
-            ensure_chapter_blocks(chapter, source_format=book_import.source_format)
-            for chapter in book_import.chapters
-        ],
-        structure_version=book_import.structure_version or "",
-        structure_source=book_import.structure_source or "",
-        structure_confidence=book_import.structure_confidence,
-        structure_warnings=list(book_import.structure_warnings or []),
-        structure_requires_review=book_import.structure_requires_review,
-    )
+    return work, edition, book_import
+
+
+@router.get(
+    "/{slug}/reader/chapters/{chapter_number}",
+    response_model=ReaderChapter,
+    response_model_exclude_unset=True,
+)
+def get_reader_chapter(
+    slug: str,
+    chapter_number: int,
+    edition_id: str | None = None,
+    session: Session = Depends(get_session),
+) -> ReaderChapter:
+    _, _, book_import = public_reader_source(slug, edition_id, session)
+    chapter = reader_chapter(book_import, chapter_number)
+    if chapter is None:
+        raise HTTPException(status_code=404, detail="章节不存在")
+    return chapter
 
 
 @router.get("/{slug}/analysis", response_model=WorkbenchAnalysisResponse)
@@ -237,21 +238,4 @@ def get_graph(
                 for relation in relations
             ],
         )
-    if not any(item.slug == slug for item in WORKS):
-        raise HTTPException(status_code=404, detail="作品不存在")
-
-    visible_nodes = [item for item in NODES if item.first_chapter <= through_chapter]
-    node_ids = {item.id for item in visible_nodes}
-    visible_edges = [
-        item
-        for item in EDGES
-        if item.first_chapter <= through_chapter
-        and item.source in node_ids
-        and item.target in node_ids
-    ]
-    return GraphSnapshot(
-        work_slug=slug,
-        through_chapter=through_chapter,
-        nodes=visible_nodes,
-        edges=visible_edges,
-    )
+    raise HTTPException(status_code=404, detail="作品不存在")

@@ -74,6 +74,23 @@ test("private archives expose book-tag filters without source filters", async ()
   assert.doesNotMatch(archiveBrowser, /value:\s*"private_upload"/);
 });
 
+test("public archives expose filters from the tags on current books", async () => {
+  const archiveBrowser = await source("apps/web/src/components/archive-browser.tsx");
+
+  assert.match(archiveBrowser, /publicWorks\.flatMap\(\(work\) => work\.tags\)/);
+  assert.match(archiveBrowser, /activeFilter/);
+  assert.match(archiveBrowser, /work\.tags\.includes\(activeFilter\)/);
+  assert.doesNotMatch(archiveBrowser, /const filters\s*=\s*\[/);
+});
+
+test("the removed fog harbor demo book is not exposed", async () => {
+  const demoData = await source("apps/web/src/lib/demo-data.ts");
+  const publicRouter = await source("apps/api/src/mystery_atlas_api/routers/public.py");
+
+  assert.doesNotMatch(demoData, /title:\s*"雾港钟楼"/);
+  assert.doesNotMatch(publicRouter, /from \.\.demo import/);
+});
+
 test("import confirmation only asks for archive type after AI metadata preparse", async () => {
   const importPage = await source("apps/web/src/app/library/import/page.tsx");
   const apiTypes = await source("apps/web/src/lib/api.ts");
@@ -102,6 +119,42 @@ test("low-confidence EPUB structure can be reviewed without losing source blocks
   assert.match(importPage, /`\/imports\/\$\{item\.id\}\/structure`/);
   assert.match(importPage, /method:\s*"PUT"/);
   assert.match(importPage, /保存结构并继续/);
+});
+
+test("import history stays lightweight and ignores stale refresh responses", async () => {
+  const importPage = await source("apps/web/src/app/library/import/page.tsx");
+  const apiTypes = await source("apps/web/src/lib/api.ts");
+
+  assert.match(apiTypes, /type BookImportSummary = Omit<BookImport, "chapters" \| "structure_tree" \| "preview">/);
+  assert.match(apiTypes, /export type BookImportStructure/);
+  assert.match(importPage, /apiRequest<BookImportSummary\[]>\("\/imports"\)/);
+  assert.match(importPage, /const requestId = \+\+refreshGeneration\.current/);
+  assert.match(importPage, /if \(requestId !== refreshGeneration\.current\) return/);
+  assert.doesNotMatch(importPage, /setInterval/);
+  assert.match(
+    importPage,
+    /apiRequest<BookImportStructure>\(\s*`\/imports\/\$\{item\.id\}\/structure`/,
+  );
+});
+
+test("successful upload and archive confirmation update the visible stage immediately", async () => {
+  const importPage = await source("apps/web/src/app/library/import/page.tsx");
+  const uploadHandler = importPage.slice(
+    importPage.indexOf("const upload = async"),
+    importPage.indexOf("if (loading)"),
+  );
+  const finalizeHandler = importPage.slice(
+    importPage.indexOf("const finalize = async"),
+    importPage.indexOf("return (", importPage.indexOf("const finalize = async")),
+  );
+
+  assert.doesNotMatch(uploadHandler, /await refreshImports\(\)/);
+  assert.match(uploadHandler, /applyImport\(created\)/);
+  assert.match(finalizeHandler, /const finalized = await apiRequest<BookImport>/);
+  assert.match(finalizeHandler, /onChanged\(finalized\)/);
+  assert.doesNotMatch(finalizeHandler, /await onChanged\(\)/);
+  assert.match(importPage, /上传与入库进度/);
+  assert.match(importPage, /已进入档案库/);
 });
 
 test("workbench analysis consoles use the selected book instead of demo fixtures", async () => {
@@ -166,6 +219,22 @@ test("reader preserves semantic blocks, themes, and focus preferences", async ()
   assert.match(globalStyles, /\.workbench-layout\.reader-focused/);
   assert.match(readerStyles, /text-indent:\s*2em/);
   assert.match(readerStyles, /--reader-content-width/);
+});
+
+test("reader loads one chapter at a time and prefetches adjacent chapters", async () => {
+  const workbench = await source("apps/web/src/components/workbench.tsx");
+  const apiTypes = await source("apps/web/src/lib/api.ts");
+
+  assert.match(apiTypes, /type ReaderChapterSummary/);
+  assert.match(apiTypes, /chapters:\s*ReaderChapterSummary\[\]/);
+  assert.match(workbench, /readerChapterCache/);
+  assert.match(
+    workbench,
+    /`\$\{readerPath\}\/chapters\/\$\{chapterNumber\}`/,
+  );
+  assert.match(workbench, /prefetchReaderChapter/);
+  assert.match(workbench, /readerChapterNumber - 1/);
+  assert.match(workbench, /readerChapterNumber \+ 1/);
 });
 
 test("reader layout divider resizes the reading area and remembers its ratio", async () => {

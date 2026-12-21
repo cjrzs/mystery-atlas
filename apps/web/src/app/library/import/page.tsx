@@ -32,7 +32,13 @@ import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState, Skeleton } from "@/components/ui/empty-state";
 import { useToast } from "@/components/ui/toast";
-import { ApiError, apiRequest, type BookImport } from "@/lib/api";
+import {
+  ApiError,
+  apiRequest,
+  type BookImport,
+  type BookImportStructure,
+  type BookImportSummary,
+} from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { formatBytes, IMPORT_STAGE_LABELS, labelOf } from "@/lib/labels";
 
@@ -48,9 +54,11 @@ type StructureDraft = {
   segments: StructureSegment[];
 };
 
-function structureDrafts(item: BookImport): StructureDraft[] {
-  return item.chapters.flatMap((chapter) => {
-    const blockCount = chapter.blocks?.length ?? 0;
+function structureDrafts(
+  chapters: BookImportStructure["chapters"],
+): StructureDraft[] {
+  return chapters.flatMap((chapter) => {
+    const blockCount = chapter.block_count;
     if (blockCount === 0) return [];
     return [
       {
@@ -68,7 +76,7 @@ function structureDrafts(item: BookImport): StructureDraft[] {
   });
 }
 
-function importBadgeTone(item: BookImport): BadgeTone {
+function importBadgeTone(item: BookImportSummary): BadgeTone {
   if (item.status === "failed") return "crimson";
   if (item.work_id) return "teal";
   if (item.structure_requires_review) return "amber";
@@ -80,17 +88,37 @@ export default function ImportPage() {
   const { user, loading } = useAuth();
   const toast = useToast();
   const fileInput = useRef<HTMLInputElement>(null);
+  const refreshGeneration = useRef(0);
+  const optimisticImports = useRef(new Map<string, BookImportSummary>());
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [imports, setImports] = useState<BookImport[]>([]);
+  const [imports, setImports] = useState<BookImportSummary[]>([]);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState("");
 
+  const applyImport = useCallback((updated: BookImportSummary) => {
+    refreshGeneration.current += 1;
+    optimisticImports.current.set(updated.id, updated);
+    setImports((current) => [
+      updated,
+      ...current.filter((item) => item.id !== updated.id),
+    ]);
+  }, []);
+
   const refreshImports = useCallback(async () => {
     if (!user) return;
+    const requestId = ++refreshGeneration.current;
     try {
-      setImports(await apiRequest<BookImport[]>("/imports"));
+      const items = await apiRequest<BookImportSummary[]>("/imports");
+      if (requestId !== refreshGeneration.current) return;
+      const serverIds = new Set(items.map((item) => item.id));
+      for (const itemId of serverIds) optimisticImports.current.delete(itemId);
+      const pending = [...optimisticImports.current.values()].filter(
+        (item) => !serverIds.has(item.id),
+      );
+      setImports([...pending, ...items]);
     } catch (caught) {
+      if (requestId !== refreshGeneration.current) return;
       if (!(caught instanceof ApiError && caught.status === 401)) {
         setError(
           caught instanceof ApiError ? caught.message : "读取上传记录失败",
@@ -101,22 +129,14 @@ export default function ImportPage() {
 
   useEffect(() => {
     if (!user) return;
-    let active = true;
-    apiRequest<BookImport[]>("/imports")
-      .then((items) => {
-        if (active) setImports(items);
-      })
-      .catch((caught: unknown) => {
-        if (active && !(caught instanceof ApiError && caught.status === 401)) {
-          setError(
-            caught instanceof ApiError ? caught.message : "读取上传记录失败",
-          );
-        }
-      });
+    const timer = window.setTimeout(() => {
+      void refreshImports();
+    }, 0);
     return () => {
-      active = false;
+      window.clearTimeout(timer);
+      refreshGeneration.current += 1;
     };
-  }, [user]);
+  }, [user, refreshImports]);
 
   useEffect(() => {
     if (
@@ -126,13 +146,28 @@ export default function ImportPage() {
     ) {
       return;
     }
-    const timer = window.setInterval(() => {
+    let active = true;
+    let timer = 0;
+    const poll = async (): Promise<void> => {
       if (document.visibilityState === "visible") {
-        void refreshImports();
+        await refreshImports();
       }
-    }, 1800);
-    return () => window.clearInterval(timer);
+      if (active) timer = window.setTimeout(() => void poll(), 1500);
+    };
+    timer = window.setTimeout(() => void poll(), 1500);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, [imports, refreshImports]);
+
+  const handleImportChanged = useCallback(
+    (updated: BookImportSummary) => {
+      applyImport(updated);
+      void refreshImports();
+    },
+    [applyImport, refreshImports],
+  );
 
   const chooseFile = (file?: File) => {
     if (!file) return;
@@ -164,14 +199,11 @@ export default function ImportPage() {
         method: "POST",
         body,
       });
-      setImports((current) => [
-        created,
-        ...current.filter((item) => item.id !== created.id),
-      ]);
+      applyImport(created);
       setSelectedFile(null);
       if (fileInput.current) fileInput.current.value = "";
       toast.push("文件已上传，正在自动解析章节与书籍信息", "success");
-      await refreshImports();
+      void refreshImports();
     } catch (caught) {
       setError(
         caught instanceof ApiError ? caught.message : "上传失败，请稍后重试",
@@ -226,7 +258,7 @@ export default function ImportPage() {
               Archive Import
             </p>
             <h1 className="mt-1.5 font-serif text-2xl sm:text-3xl font-bold text-ink">
-              上传与入库书籍
+              上传书籍
             </h1>
             <p className="mt-1.5 text-sm text-ink-muted">
               {user.display_name} · 系统结合封面、序章或目录自动预解析书籍信息，你只需选择私人或公共入库。
@@ -243,14 +275,13 @@ export default function ImportPage() {
         </header>
 
         <section className="grid grid-cols-1 gap-6 lg:grid-cols-[380px_minmax(0,1fr)] items-start">
-          {/* 第一步：上传区 */}
           <div className="rounded-2xl border border-line bg-surface p-5 space-y-4 lg:sticky lg:top-20">
             <div className="flex items-center gap-2.5">
               <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-teal-soft font-mono text-xs font-bold text-teal-archive">
                 01
               </span>
               <div>
-                <h2 className="text-sm font-bold text-ink">选择电子书文件</h2>
+                <h2 className="text-sm font-bold text-ink">上传新书</h2>
                 <p className="text-xs text-ink-muted">
                   支持 EPUB / TXT / 文本型 PDF，单文件最大 50 MB
                 </p>
@@ -284,10 +315,10 @@ export default function ImportPage() {
                 <BookOpenText size={22} />
               </div>
               <strong className="font-serif text-base font-bold text-ink">
-                拖入推理小说文件
+                拖入小说文件
               </strong>
               <span className="mt-1 text-xs text-ink-muted">
-                系统将结合封面、序章或目录预解析书名、作者与标签
+                系统会结合封面、序章或目录预解析书籍信息
               </span>
               <Button
                 variant="secondary"
@@ -296,7 +327,7 @@ export default function ImportPage() {
                 onClick={() => fileInput.current?.click()}
               >
                 <FileText size={14} />
-                <span>浏览本地文件</span>
+                <span>选择文件</span>
               </Button>
             </div>
 
@@ -345,11 +376,10 @@ export default function ImportPage() {
               ) : (
                 <Upload size={16} />
               )}
-              <span>{uploading ? "正在上传并提取…" : "上传并预解析信息"}</span>
+              <span>{uploading ? "正在上传…" : "上传并提取信息"}</span>
             </Button>
           </div>
 
-          {/* 第二步：记录、结构审校与入库确认 */}
           <div className="space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
@@ -357,9 +387,7 @@ export default function ImportPage() {
                   02
                 </span>
                 <div>
-                  <h2 className="text-sm font-bold text-ink">
-                    确认入库与解析队列
-                  </h2>
+                  <h2 className="text-sm font-bold text-ink">上传与入库进度</h2>
                   <p className="text-xs text-ink-muted">
                     共 {imports.length} 条上传记录
                   </p>
@@ -379,7 +407,7 @@ export default function ImportPage() {
                   <ImportRecord
                     key={`${item.id}:${item.stage}`}
                     item={item}
-                    onChanged={refreshImports}
+                    onChanged={handleImportChanged}
                   />
                 ))}
               </div>
@@ -395,8 +423,8 @@ function ImportRecord({
   item,
   onChanged,
 }: {
-  item: BookImport;
-  onChanged: () => Promise<void>;
+  item: BookImportSummary;
+  onChanged: (updated: BookImportSummary) => void;
 }) {
   const toast = useToast();
   const active = item.status === "queued" || item.status === "parsing";
@@ -409,10 +437,36 @@ function ImportRecord({
   );
   const [saving, setSaving] = useState(false);
   const [savingStructure, setSavingStructure] = useState(false);
-  const [drafts, setDrafts] = useState<StructureDraft[]>(() =>
-    structureDrafts(item),
-  );
+  const [structureExpanded, setStructureExpanded] = useState(false);
+  const [loadingStructure, setLoadingStructure] = useState(false);
+  const [structureDetail, setStructureDetail] =
+    useState<BookImportStructure | null>(null);
+  const [drafts, setDrafts] = useState<StructureDraft[]>([]);
   const [error, setError] = useState("");
+
+  const loadStructure = async () => {
+    if (structureExpanded) {
+      setStructureExpanded(false);
+      return;
+    }
+    setStructureExpanded(true);
+    if (structureDetail) return;
+    setLoadingStructure(true);
+    setError("");
+    try {
+      const detail = await apiRequest<BookImportStructure>(
+        `/imports/${item.id}/structure`,
+      );
+      setStructureDetail(detail);
+      setDrafts(structureDrafts(detail.chapters));
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError ? caught.message : "无法读取章节结构",
+      );
+    } finally {
+      setLoadingStructure(false);
+    }
+  };
 
   const updateDraft = (index: number, patch: Partial<StructureDraft>) => {
     setDrafts((current) =>
@@ -469,12 +523,15 @@ function ImportRecord({
     setSavingStructure(true);
     setError("");
     try {
-      await apiRequest<BookImport>(`/imports/${item.id}/structure`, {
-        method: "PUT",
-        body: JSON.stringify({ chapters: drafts }),
-      });
+      const updated = await apiRequest<BookImport>(
+        `/imports/${item.id}/structure`,
+        {
+          method: "PUT",
+          body: JSON.stringify({ chapters: drafts }),
+        },
+      );
       toast.push("章节结构已保存，继续进入入库确认", "success");
-      await onChanged();
+      onChanged(updated);
     } catch (caught) {
       setError(
         caught instanceof ApiError ? caught.message : "无法保存章节结构",
@@ -492,15 +549,18 @@ function ImportRecord({
     setSaving(true);
     setError("");
     try {
-      await apiRequest<BookImport>(`/imports/${item.id}/finalize`, {
-        method: "POST",
-        body: JSON.stringify({
-          visibility,
-          rights_confirmed: visibility === "public",
-        }),
-      });
-      toast.push("入库成功！阅读器已立即可用", "success");
-      await onChanged();
+      const finalized = await apiRequest<BookImport>(
+        `/imports/${item.id}/finalize`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            visibility,
+            rights_confirmed: visibility === "public",
+          }),
+        },
+      );
+      toast.push("已进入档案库，阅读器立即可用", "success");
+      onChanged(finalized);
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "无法完成入库");
     } finally {
@@ -525,7 +585,9 @@ function ImportRecord({
           </div>
         </div>
         <Badge tone={importBadgeTone(item)}>
-          {labelOf(IMPORT_STAGE_LABELS, item.stage, item.stage)}
+          {item.stage === "ready_for_analysis"
+            ? "已进入档案库"
+            : labelOf(IMPORT_STAGE_LABELS, item.stage, item.stage)}
         </Badge>
       </header>
 
@@ -559,22 +621,36 @@ function ImportRecord({
         </p>
       )}
 
-      {/* 低置信度章节结构复核 */}
+      {/* 按需加载低置信度章节结构复核 */}
       {item.structure_requires_review && (
         <div className="rounded-xl border border-amber-archive/30 bg-amber-soft/35 p-4 space-y-3">
-          <div className="flex items-start gap-2.5">
-            <AlertCircle
-              size={16}
-              className="mt-0.5 shrink-0 text-amber-archive"
-            />
-            <div>
-              <strong className="text-sm font-bold text-ink">
-                请复核章节结构
-              </strong>
-              <p className="mt-0.5 text-xs leading-relaxed text-ink-muted">
-                系统发现异常偏长章节。可调整章名和上级层级、并入上一章，或从内部标题处分拆；保存时会校验正文不丢失、不重复。
-              </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 flex-1 min-w-52">
+              <AlertCircle
+                size={16}
+                className="mt-0.5 shrink-0 text-amber-archive"
+              />
+              <div>
+                <strong className="text-sm font-bold text-ink">
+                  请复核章节结构
+                </strong>
+                <p className="mt-0.5 text-xs leading-relaxed text-ink-muted">
+                  系统发现异常偏长章节。可改名和层级、合并相邻章节，或从内部标题处分拆；保存时会校验正文不丢失、不重复。
+                </p>
+              </div>
             </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={loadingStructure}
+              onClick={() => void loadStructure()}
+            >
+              {loadingStructure
+                ? "正在读取…"
+                : structureExpanded
+                  ? "收起复核"
+                  : "复核章节结构"}
+            </Button>
           </div>
 
           {item.structure_warnings.length > 0 && (
@@ -585,97 +661,105 @@ function ImportRecord({
             </ul>
           )}
 
-          <div className="max-h-96 overflow-y-auto space-y-2.5 pr-1">
-            {drafts.map((draft, index) => {
-              const segment =
-                draft.segments.length === 1 ? draft.segments[0] : null;
-              const source = segment
-                ? item.chapters.find(
-                    (chapter) => chapter.number === segment.source_number,
-                  )
-                : null;
-              const headings = (source?.blocks ?? []).flatMap(
-                (block, blockIndex) =>
-                  block.type === "heading" &&
-                  segment &&
-                  blockIndex > segment.start_block &&
-                  blockIndex < segment.end_block
-                    ? [{ blockIndex, title: block.text || `章节 ${index + 2}` }]
-                    : [],
-              );
+          {structureExpanded && loadingStructure && (
+            <p className="flex items-center gap-2 text-xs text-ink-muted">
+              <LoaderCircle size={14} className="animate-spin" />
+              <span>正在读取章节结构…</span>
+            </p>
+          )}
 
-              return (
-                <div
-                  key={`${draft.segments.map((part) => `${part.source_number}:${part.start_block}-${part.end_block}`).join("+")}:${index}`}
-                  className="rounded-xl border border-line bg-surface p-3 space-y-2.5"
-                >
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[32px_1fr_1fr] items-end">
-                    <span className="font-mono text-xs font-bold text-ink-subtle pb-2">
-                      #{index + 1}
-                    </span>
-                    <label className="space-y-1 text-xs">
-                      <span className="text-ink-muted">章节名</span>
-                      <input
-                        value={draft.title}
-                        onChange={(event) =>
-                          updateDraft(index, { title: event.target.value })
-                        }
-                        className="h-8.5 w-full rounded-lg border border-line bg-paper/60 px-2.5 text-xs text-ink focus:border-teal-archive focus:bg-surface focus:outline-none"
-                      />
-                    </label>
-                    <label className="space-y-1 text-xs">
-                      <span className="text-ink-muted">上级层级</span>
-                      <input
-                        placeholder="例如：第一部 / 第一卷"
-                        value={draft.parent_path.join(" / ")}
-                        onChange={(event) =>
-                          updateDraft(index, {
-                            parent_path: event.target.value
-                              .split("/")
-                              .map((part) => part.trim())
-                              .filter(Boolean),
-                          })
-                        }
-                        className="h-8.5 w-full rounded-lg border border-line bg-paper/60 px-2.5 text-xs text-ink focus:border-teal-archive focus:bg-surface focus:outline-none"
-                      />
-                    </label>
-                  </div>
+          {structureExpanded && structureDetail && (
+            <div className="max-h-96 overflow-y-auto space-y-2.5 pr-1">
+              {drafts.map((draft, index) => {
+                const segment =
+                  draft.segments.length === 1 ? draft.segments[0] : null;
+                const source = segment
+                  ? structureDetail.chapters.find(
+                      (chapter) => chapter.number === segment.source_number,
+                    )
+                  : null;
+                const headings =
+                  source && segment
+                    ? source.headings.filter(
+                        (heading) =>
+                          heading.block_index > segment.start_block &&
+                          heading.block_index < segment.end_block,
+                      )
+                    : [];
 
-                  {(index > 0 || headings.length > 0) && (
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {index > 0 && (
-                        <Button
-                          variant="secondary"
-                          size="xs"
-                          onClick={() => mergeWithPrevious(index)}
-                        >
-                          <GitMerge size={12} />
-                          <span>并入上一章</span>
-                        </Button>
-                      )}
-                      {headings.map((heading) => (
-                        <Button
-                          key={heading.blockIndex}
-                          variant="secondary"
-                          size="xs"
-                          onClick={() =>
-                            splitAtHeading(
-                              index,
-                              heading.blockIndex,
-                              heading.title,
-                            )
+                return (
+                  <div
+                    key={`${draft.segments.map((part) => `${part.source_number}:${part.start_block}-${part.end_block}`).join("+")}:${index}`}
+                    className="rounded-xl border border-line bg-surface p-3 space-y-2.5"
+                  >
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[32px_1fr_1fr] items-end">
+                      <span className="font-mono text-xs font-bold text-ink-subtle pb-2">
+                        #{index + 1}
+                      </span>
+                      <label className="space-y-1 text-xs">
+                        <span className="text-ink-muted">章节名</span>
+                        <input
+                          value={draft.title}
+                          onChange={(event) =>
+                            updateDraft(index, { title: event.target.value })
                           }
-                        >
-                          <Scissors size={12} />
-                          <span>从“{heading.title}”处分拆</span>
-                        </Button>
-                      ))}
+                          className="h-8.5 w-full rounded-lg border border-line bg-paper/60 px-2.5 text-xs text-ink focus:border-teal-archive focus:bg-surface focus:outline-none"
+                        />
+                      </label>
+                      <label className="space-y-1 text-xs">
+                        <span className="text-ink-muted">上级层级</span>
+                        <input
+                          placeholder="例如：第一部 / 第一卷"
+                          value={draft.parent_path.join(" / ")}
+                          onChange={(event) =>
+                            updateDraft(index, {
+                              parent_path: event.target.value
+                                .split("/")
+                                .map((part) => part.trim())
+                                .filter(Boolean),
+                            })
+                          }
+                          className="h-8.5 w-full rounded-lg border border-line bg-paper/60 px-2.5 text-xs text-ink focus:border-teal-archive focus:bg-surface focus:outline-none"
+                        />
+                      </label>
                     </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+
+                    {(index > 0 || headings.length > 0) && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {index > 0 && (
+                          <Button
+                            variant="secondary"
+                            size="xs"
+                            onClick={() => mergeWithPrevious(index)}
+                          >
+                            <GitMerge size={12} />
+                            <span>并入上一章</span>
+                          </Button>
+                        )}
+                        {headings.map((heading) => (
+                          <Button
+                            key={heading.block_index}
+                            variant="secondary"
+                            size="xs"
+                            onClick={() =>
+                              splitAtHeading(
+                                index,
+                                heading.block_index,
+                                heading.title,
+                              )
+                            }
+                          >
+                            <Scissors size={12} />
+                            <span>从“{heading.title}”处分拆</span>
+                          </Button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           {error && (
             <p className="flex items-center gap-1.5 text-xs text-crimson">
@@ -684,18 +768,20 @@ function ImportRecord({
             </p>
           )}
 
-          <Button
-            variant="primary"
-            disabled={drafts.length === 0 || savingStructure}
-            onClick={() => void saveStructure()}
-          >
-            {savingStructure ? (
-              <LoaderCircle size={15} className="animate-spin" />
-            ) : (
-              <BookCheck size={15} />
-            )}
-            <span>{savingStructure ? "正在保存…" : "保存结构并继续"}</span>
-          </Button>
+          {structureExpanded && structureDetail && (
+            <Button
+              variant="primary"
+              disabled={drafts.length === 0 || savingStructure}
+              onClick={() => void saveStructure()}
+            >
+              {savingStructure ? (
+                <LoaderCircle size={15} className="animate-spin" />
+              ) : (
+                <BookCheck size={15} />
+              )}
+              <span>{savingStructure ? "正在保存…" : "保存结构并继续"}</span>
+            </Button>
+          )}
         </div>
       )}
 
@@ -710,7 +796,7 @@ function ImportRecord({
                   AI 预解析结果
                 </strong>
                 <p className="text-[11px] text-ink-muted">
-                  自动提取自文件元数据、封面、序章或目录；无需手动逐项填写
+                  来自文件元数据、封面、序章或目录；无需手动填写
                 </p>
               </div>
             </div>
@@ -725,7 +811,7 @@ function ImportRecord({
               <div>
                 <dt className="text-[11px] text-ink-subtle">作者</dt>
                 <dd className="mt-0.5 font-medium text-ink">
-                  {item.detected_author || "作者待识别"}
+                  {item.detected_author || "待后续补充"}
                 </dd>
               </div>
               <div>
@@ -778,7 +864,7 @@ function ImportRecord({
                   <span>私人档案</span>
                 </div>
                 <span className="text-xs text-ink-muted">
-                  仅你本人可阅读和查看 AI 结构化分析，严格按账户隔离。
+                  只有你能阅读和查看分析。
                 </span>
               </button>
 
@@ -800,7 +886,7 @@ function ImportRecord({
                   <span>公共档案</span>
                 </div>
                 <span className="text-xs text-ink-muted">
-                  所有人可站内阅读；选择即确认你拥有该版本的公开传播授权。
+                  所有人可阅读；选择即确认拥有公开传播授权。
                 </span>
               </button>
             </div>
@@ -828,7 +914,6 @@ function ImportRecord({
         </div>
       )}
 
-      {/* 入库完成 */}
       {item.work_id && (
         <div className="flex flex-col gap-3 rounded-xl border border-teal-archive/25 bg-teal-soft/45 p-3.5 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-2.5">
@@ -842,7 +927,7 @@ function ImportRecord({
                 {item.visibility === "public" ? "公共档案" : "私人档案"}
               </strong>
               <p className="mt-0.5 text-ink-muted">
-                阅读器现已开放，结构化人物与线索分析正在后台继续生成。
+                阅读器已经可用，结构化分析将在后台继续。
               </p>
             </div>
           </div>
@@ -851,7 +936,7 @@ function ImportRecord({
             className="shrink-0"
           >
             <Button variant="secondary" size="sm">
-              前往查看档案
+              查看档案
             </Button>
           </Link>
         </div>

@@ -1,7 +1,10 @@
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
+from mystery_atlas_api.database import SessionLocal
 from mystery_atlas_api.main import app
+from mystery_atlas_api.models import BookImport, User
 
 
 @pytest.fixture(scope="module")
@@ -16,12 +19,12 @@ def test_health(client: TestClient) -> None:
     assert response.json()["status"] == "ok"
 
 
-def test_graph_obeys_chapter_horizon(client: TestClient) -> None:
-    response = client.get("/api/v1/works/fog-harbor-clocktower/graph?through_chapter=2")
-    assert response.status_code == 200
-    payload = response.json()
-    assert all(node["first_chapter"] <= 2 for node in payload["nodes"])
-    assert all(edge["first_chapter"] <= 2 for edge in payload["edges"])
+def test_removed_demo_work_is_not_exposed(client: TestClient) -> None:
+    works = client.get("/api/v1/works")
+    assert works.status_code == 200
+    assert all(item["slug"] != "fog-harbor-clocktower" for item in works.json())
+    assert client.get("/api/v1/works/fog-harbor-clocktower").status_code == 404
+    assert client.get("/api/v1/works/fog-harbor-clocktower/graph").status_code == 404
 
 
 def test_unknown_work_returns_404(client: TestClient) -> None:
@@ -104,6 +107,7 @@ def test_upload_and_parse_txt(client: TestClient) -> None:
     assert finalized.json()["visibility"] == "public"
     assert finalized.json()["work_id"]
     assert finalized.json()["edition_id"]
+    assert finalized.json()["stage"] == "ready_for_analysis"
 
     analysis = client.get(f"/api/v1/imports/{import_id}/analysis")
     assert analysis.status_code == 200
@@ -131,16 +135,36 @@ def test_upload_and_parse_txt(client: TestClient) -> None:
     reader = client.get(f"/api/v1/works/{uploaded['slug']}/reader")
     assert reader.status_code == 200
     assert len(reader.json()["chapters"]) == 2
-    assert "沈砚" in reader.json()["chapters"][0]["text"]
-    assert reader.json()["chapters"][0]["blocks"] == [
+    assert "text" not in reader.json()["chapters"][0]
+    assert "blocks" not in reader.json()["chapters"][0]
+    public_chapter = client.get(
+        f"/api/v1/works/{uploaded['slug']}/reader/chapters/1"
+    )
+    assert public_chapter.status_code == 200
+    assert "沈砚" in public_chapter.json()["text"]
+    assert public_chapter.json()["blocks"] == [
         {"type": "paragraph", "text": "沈砚在夜里抵达钟楼。"}
     ]
-    assert reader.json()["chapters"][0]["structural_path"] == []
+    assert public_chapter.json()["structural_path"] == []
+    assert client.get(
+        f"/api/v1/works/{uploaded['slug']}/reader/chapters/999"
+    ).status_code == 404
 
     library = client.get("/api/v1/library")
     assert library.status_code == 200
     library_item = next(item for item in library.json() if item["title"] == "雾港测试")
     assert library_item["tags"] == ["本格", "密室"]
+    private_reader = client.get(
+        f"/api/v1/library/{library_item['id']}/reader"
+    )
+    assert private_reader.status_code == 200
+    assert "text" not in private_reader.json()["chapters"][0]
+    assert "blocks" not in private_reader.json()["chapters"][0]
+    private_chapter = client.get(
+        f"/api/v1/library/{library_item['id']}/reader/chapters/1"
+    )
+    assert private_chapter.status_code == 200
+    assert private_chapter.json() == public_chapter.json()
 
     feedback = client.post(
         "/api/v1/feedback",
@@ -163,6 +187,70 @@ def test_upload_and_parse_txt(client: TestClient) -> None:
     )
     assert resolved.status_code == 200
     assert resolved.json()["status"] == "resolved"
+
+
+def test_import_list_omits_full_book_content(client: TestClient) -> None:
+    with SessionLocal() as session:
+        user = session.scalar(select(User).where(User.email == "reader@example.com"))
+        assert user is not None
+        book_import = BookImport(
+            user_id=user.id,
+            original_name="超大章节测试.txt",
+            stored_path="test://large-import",
+            source_format="txt",
+            size_bytes=2_000_000,
+            content_hash="f" * 64,
+            status="completed",
+            stage="structure_review_required",
+            progress=100,
+            detected_title="超大章节测试",
+            chapter_count=1,
+            chapters=[
+                {
+                    "number": 1,
+                    "title": "第一章",
+                    "characters": 2_000_000,
+                    "blocks": [
+                        {"type": "paragraph", "text": "字" * 2_000_000},
+                        {"type": "heading", "text": "内部标题"},
+                        {"type": "paragraph", "text": "尾声"},
+                    ],
+                }
+            ],
+            structure_tree=[{"title": "第一章", "payload": "树" * 200_000}],
+            structure_requires_review=True,
+            preview="预览" * 100_000,
+        )
+        session.add(book_import)
+        session.commit()
+        import_id = book_import.id
+
+    listed = client.get("/api/v1/imports")
+    assert listed.status_code == 200
+    listed_item = next(item for item in listed.json() if item["id"] == import_id)
+    assert "chapters" not in listed_item
+    assert "structure_tree" not in listed_item
+    assert "preview" not in listed_item
+    assert len(listed.content) < 100_000
+
+    detail = client.get(f"/api/v1/imports/{import_id}")
+    assert detail.status_code == 200
+    assert detail.json()["chapters"][0]["blocks"][0]["text"].startswith("字")
+    assert detail.json()["structure_tree"][0]["title"] == "第一章"
+    assert detail.json()["preview"].startswith("预览")
+
+    structure = client.get(f"/api/v1/imports/{import_id}/structure")
+    assert structure.status_code == 200
+    assert structure.json()["chapters"] == [
+        {
+            "number": 1,
+            "title": "第一章",
+            "structural_path": [],
+            "block_count": 3,
+            "headings": [{"block_index": 1, "title": "内部标题"}],
+        }
+    ]
+    assert len(structure.content) < 10_000
 
 
 def test_admin_route_requires_session() -> None:

@@ -1,6 +1,7 @@
 import type {
   ReaderBlock,
   ReaderBook,
+  ReaderChapter,
   ReaderPreferences,
   WorkbenchAnalysis,
 } from "@/lib/api";
@@ -92,9 +93,16 @@ export function normalizeReaderBook(book: ReaderBook): ReaderBook {
     ...book,
     chapters: (book.chapters ?? []).map((item) => ({
       ...item,
-      blocks: item.blocks ?? [],
       structural_path: item.structural_path ?? [],
     })),
+  };
+}
+
+export function normalizeReaderChapter(chapter: ReaderChapter): ReaderChapter {
+  return {
+    ...chapter,
+    blocks: chapter.blocks ?? [],
+    structural_path: chapter.structural_path ?? [],
   };
 }
 

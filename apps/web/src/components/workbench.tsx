@@ -51,6 +51,7 @@ import {
   MIN_READER_PANEL_WIDTH,
   normalizedReaderBlocks,
   normalizeReaderBook,
+  normalizeReaderChapter,
   normalizeReaderPanelRatio,
   normalizeReaderPreferences,
   READER_PANEL_RATIO_KEY,
@@ -66,6 +67,7 @@ import {
   apiRequest,
   type LibraryItem,
   type ReaderBook,
+  type ReaderChapter,
   type ReaderPreferences,
   type WorkbenchAnalysis,
 } from "@/lib/api";
@@ -120,6 +122,7 @@ export function Workbench({
     { role: "user" | "assistant"; text: string }[]
   >([]);
   const [readerBook, setReaderBook] = useState<ReaderBook | null>(null);
+  const [readerChapter, setReaderChapter] = useState<ReaderChapter | null>(null);
   const [readerState, setReaderState] = useState<LoadState>("loading");
   const [readerError, setReaderError] = useState("");
   const [readerChapterNumber, setReaderChapterNumber] = useState(1);
@@ -137,7 +140,16 @@ export function Workbench({
   const readerPanelRef = useRef<HTMLElement | null>(null);
   const readerCopyRef = useRef<HTMLElement | null>(null);
   const graphHandleRef = useRef<CharacterGraphHandle | null>(null);
+  const readerChapterCache = useRef(new Map<string, ReaderChapter>());
+  const readerChapterRequests = useRef(
+    new Map<string, Promise<ReaderChapter>>(),
+  );
   const currentPreferencesOwner = user?.id ?? "guest";
+  const readerPath = libraryItemId
+    ? `/library/${libraryItemId}/reader`
+    : slug
+      ? `/works/${slug}/reader`
+      : "";
 
   // 阅读偏好加载
   useEffect(() => {
@@ -219,14 +231,11 @@ export function Workbench({
     );
   }, [readerPanelRatio, readerPanelRatioReady]);
 
-  // 读取正文与个人阅读进度
+  // 读取书目目录与个人阅读进度
   useEffect(() => {
-    if (!slug && !libraryItemId) return;
+    if (!readerPath) return;
     let active = true;
-    const path = libraryItemId
-      ? `/library/${libraryItemId}/reader`
-      : `/works/${slug}/reader`;
-    apiRequest<ReaderBook>(path)
+    apiRequest<ReaderBook>(readerPath)
       .then(async (book) => {
         if (!active) return;
         const normalizedBook = normalizeReaderBook(book);
@@ -252,11 +261,11 @@ export function Workbench({
         setReaderBook(normalizedBook);
         setReaderChapterNumber(boundedChapter);
         setChapter(boundedChapter);
-        setReaderState("ready");
       })
       .catch((caught) => {
         if (!active) return;
         setReaderBook(null);
+        setReaderChapter(null);
         setReaderState("error");
         setReaderError(
           caught instanceof Error ? caught.message : "无法读取这本书的正文",
@@ -265,7 +274,85 @@ export function Workbench({
     return () => {
       active = false;
     };
-  }, [libraryItemId, slug, user]);
+  }, [libraryItemId, readerPath, user]);
+
+  // 按需加载当前章节正文，并静默预加载前后相邻章节
+  useEffect(() => {
+    if (!readerBook || !readerPath) return;
+    let active = true;
+
+    const cacheKey = (chapterNumber: number) =>
+      `${readerBook.edition_id}:${chapterNumber}`;
+    const fetchReaderChapter = (chapterNumber: number) => {
+      const key = cacheKey(chapterNumber);
+      const cached = readerChapterCache.current.get(key);
+      if (cached) return Promise.resolve(cached);
+      const pending = readerChapterRequests.current.get(key);
+      if (pending) return pending;
+
+      const request = apiRequest<ReaderChapter>(
+        `${readerPath}/chapters/${chapterNumber}`,
+      )
+        .then(normalizeReaderChapter)
+        .then((loadedChapter) => {
+          readerChapterCache.current.set(key, loadedChapter);
+          return loadedChapter;
+        })
+        .finally(() => {
+          readerChapterRequests.current.delete(key);
+        });
+      readerChapterRequests.current.set(key, request);
+      return request;
+    };
+    const prefetchReaderChapter = (chapterNumber: number) => {
+      if (!readerBook.chapters.some((item) => item.number === chapterNumber)) {
+        return;
+      }
+      void fetchReaderChapter(chapterNumber).catch(() => undefined);
+    };
+
+    const loadReaderChapter = async () => {
+      const key = cacheKey(readerChapterNumber);
+      const cached = readerChapterCache.current.get(key);
+      setReaderError("");
+      if (cached) {
+        setReaderChapter(cached);
+        setReaderState("ready");
+      } else {
+        setReaderChapter(null);
+        setReaderState("loading");
+        try {
+          const loadedChapter = await fetchReaderChapter(readerChapterNumber);
+          if (!active) return;
+          setReaderChapter(loadedChapter);
+          setReaderState("ready");
+        } catch (caught) {
+          if (!active) return;
+          setReaderChapter(null);
+          setReaderState("error");
+          setReaderError(
+            caught instanceof Error ? caught.message : "无法读取这一章的正文",
+          );
+          return;
+        }
+      }
+
+      for (const adjacentChapter of [
+        readerChapterNumber - 1,
+        readerChapterNumber + 1,
+      ]) {
+        prefetchReaderChapter(adjacentChapter);
+      }
+    };
+
+    const timer = window.setTimeout(() => {
+      void loadReaderChapter();
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [readerBook, readerChapterNumber, readerPath]);
 
   // 读取结构化分析（按防剧透截止章）
   useEffect(() => {
@@ -322,9 +409,6 @@ export function Workbench({
     };
   }, [analysisRefresh, chapter, libraryItemId, readerBook, slug]);
 
-  const readerChapter = readerBook?.chapters.find(
-    (item) => item.number === readerChapterNumber,
-  );
   const readerMaxChapter = Math.max(readerBook?.chapters.length ?? 0, 1);
   const readerBlocks = readerChapter
     ? normalizedReaderBlocks(readerChapter.blocks, readerChapter.text)
@@ -614,7 +698,7 @@ export function Workbench({
             panelRef={readerPanelRef}
             copyRef={readerCopyRef}
             readerBook={readerBook}
-            readerChapter={readerChapter}
+            readerChapter={readerChapter ?? undefined}
             readerBlocks={readerBlocks}
             readerState={readerState}
             readerError={readerError}

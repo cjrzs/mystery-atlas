@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from ..analysis_dispatch import schedule_analysis
 from ..book_metadata import suggest_book_metadata
@@ -29,6 +29,8 @@ from ..parsers import parse_book
 from ..schemas import (
     AnalysisJobDetailResponse,
     BookImportResponse,
+    BookImportStructureResponse,
+    BookImportSummaryResponse,
     FinalizeImportRequest,
     ReviewBookStructureRequest,
 )
@@ -383,7 +385,7 @@ def review_import_structure(
     return book_import
 
 
-@router.get("", response_model=list[BookImportResponse])
+@router.get("", response_model=list[BookImportSummaryResponse])
 def list_imports(
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
@@ -391,10 +393,77 @@ def list_imports(
     return list(
         session.scalars(
             select(BookImport)
+            .options(
+                load_only(
+                    BookImport.id,
+                    BookImport.original_name,
+                    BookImport.source_format,
+                    BookImport.size_bytes,
+                    BookImport.status,
+                    BookImport.stage,
+                    BookImport.progress,
+                    BookImport.detected_title,
+                    BookImport.detected_author,
+                    BookImport.detected_tags,
+                    BookImport.publisher,
+                    BookImport.translator,
+                    BookImport.isbn,
+                    BookImport.visibility,
+                    BookImport.rights_confirmed,
+                    BookImport.work_id,
+                    BookImport.edition_id,
+                    BookImport.chapter_count,
+                    BookImport.language,
+                    BookImport.parser_version,
+                    BookImport.structure_version,
+                    BookImport.structure_source,
+                    BookImport.structure_confidence,
+                    BookImport.structure_warnings,
+                    BookImport.structure_requires_review,
+                    BookImport.error,
+                )
+            )
             .where(BookImport.user_id == user.id)
             .order_by(BookImport.created_at.desc())
         )
     )
+
+
+@router.get("/{import_id}/structure", response_model=BookImportStructureResponse)
+def get_import_structure(
+    import_id: str,
+    user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+) -> dict:
+    book_import = session.get(BookImport, import_id)
+    if book_import is None or book_import.user_id != user.id:
+        raise HTTPException(status_code=404, detail="导入记录不存在")
+
+    chapters = []
+    for chapter in book_import.chapters:
+        blocks = chapter.get("blocks") or []
+        chapter_number = int(chapter.get("number") or len(chapters) + 1)
+        chapters.append(
+            {
+                "number": chapter_number,
+                "title": str(chapter.get("title") or f"章节 {chapter_number}"),
+                "structural_path": chapter.get("structural_path") or [],
+                "block_count": len(blocks),
+                "headings": [
+                    {
+                        "block_index": block_index,
+                        "title": str(block.get("text") or f"章节 {chapter_number}"),
+                    }
+                    for block_index, block in enumerate(blocks)
+                    if block.get("type") == "heading"
+                ],
+            }
+        )
+    return {
+        "id": book_import.id,
+        "structure_version": book_import.structure_version,
+        "chapters": chapters,
+    }
 
 
 @router.get("/{import_id}", response_model=BookImportResponse)

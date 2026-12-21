@@ -38,7 +38,7 @@ export const IMPORT_STAGE_LABELS: Record<string, string> = {
   detecting_tags: "AI 预解析档案信息",
   awaiting_confirmation: "待确认入库类型",
   structure_review_required: "需复核章节结构",
-  ready_for_analysis: "已入库并开放阅读",
+  ready_for_analysis: "已进入档案库",
   failed: "解析失败",
 };
 

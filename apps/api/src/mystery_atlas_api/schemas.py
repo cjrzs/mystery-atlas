@@ -33,7 +33,7 @@ class ReaderPreferences(BaseModel):
     theme: Literal["light", "sepia", "dark"] = "sepia"
 
 
-class BookImportResponse(BaseModel):
+class BookImportSummaryResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
@@ -54,17 +54,39 @@ class BookImportResponse(BaseModel):
     work_id: str | None
     edition_id: str | None
     chapter_count: int
-    chapters: list[dict]
     language: str | None = None
     parser_version: str | None = None
     structure_version: str | None = None
     structure_source: str | None = None
     structure_confidence: str = "low"
     structure_warnings: list[str] = Field(default_factory=list)
-    structure_tree: list[dict] = Field(default_factory=list)
     structure_requires_review: bool = False
-    preview: str
     error: str | None
+
+
+class BookImportResponse(BookImportSummaryResponse):
+    chapters: list[dict]
+    structure_tree: list[dict] = Field(default_factory=list)
+    preview: str
+
+
+class BookImportStructureHeadingResponse(BaseModel):
+    block_index: int
+    title: str
+
+
+class BookImportStructureChapterResponse(BaseModel):
+    number: int
+    title: str
+    structural_path: list[str] = Field(default_factory=list)
+    block_count: int
+    headings: list[BookImportStructureHeadingResponse] = Field(default_factory=list)
+
+
+class BookImportStructureResponse(BaseModel):
+    id: str
+    structure_version: str | None = None
+    chapters: list[BookImportStructureChapterResponse]
 
 
 class WorkSummary(BaseModel):
@@ -130,6 +152,14 @@ class ReaderBlock(BaseModel):
     missing: bool = False
 
 
+class ReaderChapterSummary(BaseModel):
+    number: int
+    title: str
+    characters: int
+    structural_path: list[str] = Field(default_factory=list)
+    content_type: str = "chapter"
+
+
 class ReaderChapter(BaseModel):
     number: int
     title: str
@@ -153,7 +183,7 @@ class ReaderResponse(BaseModel):
     edition_title: str
     language: str
     visibility: str
-    chapters: list[ReaderChapter]
+    chapters: list[ReaderChapterSummary]
     structure_version: str = ""
     structure_source: str = ""
     structure_confidence: str = ""

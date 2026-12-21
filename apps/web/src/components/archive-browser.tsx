@@ -46,7 +46,6 @@ type PrivateLibraryState = {
 };
 
 const emptyPrivateItems: LibraryItem[] = [];
-const publicFilters = ["全部", "本格", "密室", "叙述性诡计", "时间诡计"];
 
 const fallbackWorks: ArchiveWork[] = demoWorks.map((work) => ({
   id: null,
@@ -93,6 +92,10 @@ export function ArchiveBrowser({
     Boolean(user) && (!activePrivateLibrary || activePrivateLibrary.loading);
   const privateLoadError = activePrivateLibrary?.error ?? "";
 
+  const publicFilters = useMemo(
+    () => ["全部", ...new Set(publicWorks.flatMap((work) => work.tags))],
+    [publicWorks],
+  );
   const privateFilters = useMemo(
     () => ["全部", ...new Set(privateItems.flatMap((item) => item.tags))],
     [privateItems],

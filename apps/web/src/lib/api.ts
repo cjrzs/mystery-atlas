@@ -46,6 +46,20 @@ export type BookImport = {
   error: string | null;
 };
 
+export type BookImportSummary = Omit<BookImport, "chapters" | "structure_tree" | "preview">;
+
+export type BookImportStructure = {
+  id: string;
+  structure_version: string | null;
+  chapters: {
+    number: number;
+    title: string;
+    structural_path: string[];
+    block_count: number;
+    headings: { block_index: number; title: string }[];
+  }[];
+};
+
 export type ArchiveWork = {
   id: string | null;
   slug: string;
@@ -97,6 +111,14 @@ export type ReaderChapter = {
   structure_warnings: string[];
 };
 
+export type ReaderChapterSummary = {
+  number: number;
+  title: string;
+  characters: number;
+  structural_path: string[];
+  content_type: string;
+};
+
 export type ReaderBlock = {
   type:
     | "paragraph"
@@ -127,7 +149,7 @@ export type ReaderBook = {
   edition_title: string;
   language: string;
   visibility: string;
-  chapters: ReaderChapter[];
+  chapters: ReaderChapterSummary[];
   structure_version: string;
   structure_source: string;
   structure_confidence: string;
