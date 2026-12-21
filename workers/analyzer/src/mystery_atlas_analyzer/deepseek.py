@@ -13,7 +13,7 @@ def options(model: str, task: str, temperature: float) -> dict[str, Any]:
         return {"temperature": temperature}
     if task.startswith(("book_", "case_")) or task == "part_synthesis":
         effort = "high"
-    elif task.startswith("chapter_"):
+    elif task.startswith(("chapter_", "clue_")):
         effort = "low"
     else:
         return {"thinking": {"type": "disabled"}, "temperature": temperature}

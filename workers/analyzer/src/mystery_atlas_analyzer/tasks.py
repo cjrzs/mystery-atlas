@@ -5,7 +5,7 @@ from celery import Celery
 
 from .contracts import AnalysisProgress
 from .pipeline import ANALYSIS_STAGES
-from .runner import run_analysis_job
+from .runner import run_analysis_job, run_clue_refresh_job
 
 REDIS_URL = os.getenv("MYSTERY_ATLAS_REDIS_URL", "redis://localhost:6379/0")
 app = Celery("mystery_atlas_analyzer", broker=REDIS_URL, backend=REDIS_URL)
@@ -36,3 +36,13 @@ def analyze_edition(
         )
 
     return run_analysis_job(job_id, on_progress=update_celery_state)
+
+
+@app.task(bind=True, name="analyzer.refresh_clues")
+def refresh_clues(
+    task: Any,
+    job_id: str,
+) -> dict[str, Any]:
+    """Low-cost clue reprocessing reusing an existing completed analysis job."""
+    _ = task
+    return run_clue_refresh_job(job_id)

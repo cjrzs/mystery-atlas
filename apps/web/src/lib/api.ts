@@ -224,6 +224,16 @@ export type WorkbenchAnalysis = {
     status: string;
     first_chapter: number;
     excerpt: string;
+    clue_category?: string;
+    reasoning_value?: string;
+    lifecycle_stage?: string;
+    resolved_chapter?: number | null;
+    related_people?: string[];
+    lifecycle_history?: {
+      stage: string;
+      chapter: number;
+      note: string;
+    }[];
   }[];
 };
 

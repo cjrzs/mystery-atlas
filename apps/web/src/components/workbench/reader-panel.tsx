@@ -90,7 +90,8 @@ export function ReaderPanel({
       aria-label="小说阅读器"
       style={readerStyle}
       className={cn(
-        "reader-surface flex h-full min-h-0 flex-col border-r border-[var(--reader-border)] overflow-hidden",
+        "reader-surface flex h-full min-h-0 flex-col overflow-hidden",
+        !readerFocused && "border-r border-[var(--reader-border)]",
         className,
       )}
     >

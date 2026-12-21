@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..analysis_views import graph_for_work, workbench_analysis
+from ..analysis_views import count_work_clues, graph_for_work, workbench_analysis
 from ..database import get_session
 from ..knowledge import KnowledgeGraph, graph_data
 from ..models import (
@@ -47,9 +47,7 @@ def work_summary(work: Work, session: Session) -> WorkSummary:
         people=session.scalar(
             select(func.count()).select_from(Person).where(Person.work_id == work.id)
         ) or 0,
-        clues=session.scalar(
-            select(func.count()).select_from(Evidence).where(Evidence.work_id == work.id)
-        ) or 0,
+        clues=count_work_clues(work.id, session),
         analysis_progress=work.analysis_progress,
         status=work.status,
         visibility=work.visibility,

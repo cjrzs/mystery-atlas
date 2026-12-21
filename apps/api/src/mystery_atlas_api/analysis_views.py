@@ -1,6 +1,11 @@
 from __future__ import annotations
 
-from sqlalchemy import select
+from mystery_atlas_analyzer.clues import (
+    is_clue_lifecycle,
+    is_raw_citation_evidence,
+    project_clue_for_chapter,
+)
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .analysis_retry import (
@@ -26,9 +31,33 @@ from .schemas import (
     GraphSnapshot,
     WorkbenchAnalysisResponse,
     WorkbenchChapterSnapshot,
+    WorkbenchClueLifecycleStep,
     WorkbenchEvidence,
     WorkbenchTimelineEvent,
 )
+
+
+def select_work_clues(evidence_rows: list[Evidence]) -> list[Evidence]:
+    """Separate distilled investigative clues from low-level supporting citation anchors."""
+    distilled = [item for item in evidence_rows if is_clue_lifecycle(item.lifecycle)]
+    if distilled:
+        return distilled
+    return [
+        item
+        for item in evidence_rows
+        if not is_raw_citation_evidence(
+            title=item.title,
+            summary=item.summary,
+            source_type=item.source_type,
+            excerpt=str(item.citation.get("excerpt", "")) if isinstance(item.citation, dict) else "",
+            lifecycle=item.lifecycle,
+        )
+    ]
+
+
+def count_work_clues(work_id: str, session: Session) -> int:
+    rows = list(session.scalars(select(Evidence).where(Evidence.work_id == work_id)))
+    return len(select_work_clues(rows))
 
 
 def graph_for_work(
@@ -155,15 +184,25 @@ def workbench_analysis(
             for ref in item.get("citations") or []
         )
     ]
-    evidence = list(
+    all_work_evidence = list(
         session.scalars(
             select(Evidence)
-            .where(
-                Evidence.work_id == work.id,
-                Evidence.first_chapter <= through_chapter,
-            )
+            .where(Evidence.work_id == work.id)
             .order_by(Evidence.first_chapter, Evidence.created_at)
         )
+    )
+    selected_clues = [
+        item
+        for item in select_work_clues(all_work_evidence)
+        if item.first_chapter <= through_chapter
+    ]
+    graph = graph_for_work(work, through_chapter, session)
+    visible_people = {node.name for node in graph.nodes}
+    max_snapshot_chapter = (
+        session.scalar(
+            select(func.max(ChapterSnapshot.chapter)).where(ChapterSnapshot.work_id == work.id)
+        )
+        or 0
     )
     edition = session.get(Edition, job.edition_id) if job else None
     permitted = bool(job and edition and can_manage_analysis(user, work, edition))
@@ -172,6 +211,97 @@ def workbench_analysis(
         if job and job.status == "completed" and job.track == "full"
         else completed_job(session, work.id)
     )
+    completed_chapters = (
+        (completed.result_summary or {}).get("chapters") if completed and isinstance(completed.result_summary, dict) else None
+    )
+    max_report_chapter = (
+        max(
+            (
+                int(ch["chapter_number"])
+                for ch in completed_chapters
+                if isinstance(ch, dict) and isinstance(ch.get("chapter_number"), int)
+            ),
+            default=0,
+        )
+        if isinstance(completed_chapters, list)
+        else 0
+    )
+    max_chapter = max(max_snapshot_chapter, max_report_chapter)
+    full_book = max_chapter > 0 and through_chapter >= max_chapter
+
+    clue_items: list[WorkbenchEvidence] = []
+    for item in selected_clues:
+        if not isinstance(item.citation, dict):
+            continue
+        citation_chapter = item.citation.get("chapter", item.first_chapter)
+        if not isinstance(citation_chapter, int) or citation_chapter > through_chapter:
+            continue
+        if is_clue_lifecycle(item.lifecycle):
+            lifecycle = item.lifecycle
+            projected = project_clue_for_chapter(
+                {
+                    "first_chapter": item.first_chapter,
+                    "category": lifecycle.get("category") or item.source_type,
+                    "status": item.status,
+                    "lifecycle_stage": lifecycle.get("lifecycle_stage") or "discovered",
+                    "resolved_chapter": lifecycle.get("resolved_chapter"),
+                    "reasoning_value": lifecycle.get("reasoning_value") or "",
+                    "related_people": lifecycle.get("related_people") or [],
+                    "related_events": lifecycle.get("related_events") or [],
+                    "related_cases": lifecycle.get("related_cases") or [],
+                    "related_claims": lifecycle.get("related_claims") or [],
+                    "lifecycle_history": lifecycle.get("lifecycle_history") or [],
+                    "citations": lifecycle.get("citations") or [item.citation],
+                },
+                through_chapter,
+                visible_people=visible_people if visible_people else None,
+                full_book=full_book,
+            )
+            if projected is None:
+                continue
+            visible_citations = projected["citations"]
+            excerpt = (
+                str(visible_citations[0].get("excerpt", ""))
+                if visible_citations
+                else str(item.citation.get("excerpt", ""))
+            )
+            clue_items.append(
+                WorkbenchEvidence(
+                    id=item.id,
+                    title=item.title,
+                    summary=item.summary,
+                    source_type=str(projected["category"]),
+                    status=str(projected["status"]),
+                    first_chapter=item.first_chapter,
+                    excerpt=excerpt,
+                    clue_category=str(projected["category"]),
+                    reasoning_value=str(projected["reasoning_value"]),
+                    lifecycle_stage=str(projected["lifecycle_stage"]),
+                    resolved_chapter=projected["resolved_chapter"],
+                    related_people=list(projected["related_people"]),
+                    lifecycle_history=[
+                        WorkbenchClueLifecycleStep(
+                            stage=str(step["stage"]),
+                            chapter=int(step["chapter"]),
+                            note=str(step.get("note") or ""),
+                        )
+                        for step in projected["lifecycle_history"]
+                    ],
+                )
+            )
+        else:
+            clue_items.append(
+                WorkbenchEvidence(
+                    id=item.id,
+                    title=item.title,
+                    summary=item.summary,
+                    source_type=item.source_type,
+                    status=item.status,
+                    first_chapter=item.first_chapter,
+                    excerpt=str(item.citation.get("excerpt", "")),
+                )
+            )
+
     metrics = (completed.result_summary or {}).get("engine") or {} if completed else {}
     return WorkbenchAnalysisResponse(
         engine={
@@ -210,25 +340,11 @@ def workbench_analysis(
             user=user,
             permitted=permitted,
         ),
-        graph=graph_for_work(work, through_chapter, session),
+        graph=graph,
         timeline=timeline,
         chapters=[
             WorkbenchChapterSnapshot(chapter=item.chapter, summary=item.summary)
             for item in snapshots
         ],
-        evidence=[
-            WorkbenchEvidence(
-                id=item.id,
-                title=item.title,
-                summary=item.summary,
-                source_type=item.source_type,
-                status=item.status,
-                first_chapter=item.first_chapter,
-                excerpt=str(item.citation.get("excerpt", "")),
-            )
-            for item in evidence
-            if isinstance(item.citation, dict)
-            and isinstance(item.citation.get("chapter", item.first_chapter), int)
-            and item.citation.get("chapter", item.first_chapter) <= through_chapter
-        ],
+        evidence=clue_items,
     )

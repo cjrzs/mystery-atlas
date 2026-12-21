@@ -20,7 +20,12 @@ import type {
   WorkbenchAnalysis,
 } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { graphStatusName, relationKindName } from "@/lib/graph-labels";
+import {
+  clueCategoryName,
+  clueLifecycleName,
+  graphStatusName,
+  relationKindName,
+} from "@/lib/graph-labels";
 import { CHARACTER_GROUP_LABELS, labelOf } from "@/lib/labels";
 import {
   analysisEmptyDetail,
@@ -223,7 +228,11 @@ export function InspectorPanel({
                       {graphStatusName(evidence.status)}
                     </Badge>
                     <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-ink-subtle">
-                      第 {evidence.first_chapter} 章 · {evidence.source_type}
+                      第 {evidence.first_chapter} 章 ·{" "}
+                      {clueCategoryName(evidence.clue_category || evidence.source_type)}
+                      {evidence.lifecycle_stage
+                        ? ` · ${clueLifecycleName(evidence.lifecycle_stage)}`
+                        : ""}
                       <ArrowUpRight size={11} />
                     </span>
                   </div>
@@ -233,6 +242,11 @@ export function InspectorPanel({
                   <p className="mt-1 text-xs leading-relaxed text-ink-muted">
                     {evidence.summary}
                   </p>
+                  {evidence.reasoning_value && (
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-teal-archive">
+                      推理价值：{evidence.reasoning_value}
+                    </p>
+                  )}
                 </button>
               ))}
             </div>

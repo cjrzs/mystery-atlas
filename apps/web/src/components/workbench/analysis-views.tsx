@@ -4,7 +4,7 @@ import { ArrowUpRight, BookOpen, Clock3, GitBranch, ListTree } from "lucide-reac
 import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import type { ReaderBook, WorkbenchAnalysis } from "@/lib/api";
-import { graphStatusName } from "@/lib/graph-labels";
+import { clueCategoryName, clueLifecycleName, graphStatusName } from "@/lib/graph-labels";
 
 function evidenceStatusTone(status: string): BadgeTone {
   if (status === "confirmed") return "teal";
@@ -172,42 +172,84 @@ export function ClueView({
 
       {items.length > 0 ? (
         <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
-          {items.map((item) => (
-            <article
-              key={item.id}
-              className="flex flex-col justify-between rounded-xl border border-line bg-surface p-4 transition-all hover:border-line-strong hover:shadow-xs"
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onJumpChapter(item.first_chapter)}
-                    className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-teal-archive hover:underline cursor-pointer"
-                  >
-                    <span>第 {item.first_chapter} 章</span>
-                    <ArrowUpRight size={12} />
-                  </button>
-                  <Badge tone={evidenceStatusTone(item.status)}>
-                    {graphStatusName(item.status)}
-                  </Badge>
+          {items.map((item) => {
+            const categoryLabel = clueCategoryName(item.clue_category || item.source_type);
+            const stageLabel = clueLifecycleName(item.lifecycle_stage);
+            const history = item.lifecycle_history ?? [];
+            const relatedPeople = item.related_people ?? [];
+            return (
+              <article
+                key={item.id}
+                className="flex flex-col justify-between rounded-xl border border-line bg-surface p-4 transition-all hover:border-line-strong hover:shadow-xs"
+              >
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onJumpChapter(item.first_chapter)}
+                        className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-teal-archive hover:underline cursor-pointer"
+                      >
+                        <span>第 {item.first_chapter} 章</span>
+                        <ArrowUpRight size={12} />
+                      </button>
+                      <Badge tone="neutral">{categoryLabel}</Badge>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {stageLabel && (
+                        <span className="text-[11px] font-medium text-ink-subtle">
+                          {stageLabel}
+                        </span>
+                      )}
+                      <Badge tone={evidenceStatusTone(item.status)}>
+                        {graphStatusName(item.status)}
+                      </Badge>
+                    </div>
+                  </div>
+                  <h3 className="mt-2 font-serif text-base font-bold text-ink">
+                    {item.title}
+                  </h3>
+                  <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">
+                    {item.summary}
+                  </p>
+                  {item.reasoning_value && (
+                    <p className="mt-2 rounded-lg bg-teal-soft/45 px-2.5 py-1.5 text-[11px] leading-relaxed text-ink">
+                      <span className="font-semibold text-teal-archive">推理价值：</span>
+                      {item.reasoning_value}
+                    </p>
+                  )}
+                  {history.length > 1 && (
+                    <div className="mt-2 flex flex-wrap items-center gap-1 text-[11px] text-ink-subtle">
+                      {history.map((step, index) => (
+                        <span
+                          key={`${step.chapter}-${step.stage}-${index}`}
+                          className="inline-flex items-center gap-1"
+                        >
+                          {index > 0 && <span>→</span>}
+                          <span>
+                            第 {step.chapter} 章{clueLifecycleName(step.stage)}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {item.excerpt && (
+                    <blockquote className="mt-3 rounded-lg border-l-2 border-teal-archive/50 bg-paper px-3 py-2 text-[11px] leading-relaxed text-ink-muted">
+                      “{item.excerpt}”
+                    </blockquote>
+                  )}
                 </div>
-                <h3 className="mt-2 font-serif text-base font-bold text-ink">
-                  {item.title}
-                </h3>
-                <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">
-                  {item.summary}
-                </p>
-                {item.excerpt && (
-                  <blockquote className="mt-3 rounded-lg border-l-2 border-teal-archive/50 bg-paper px-3 py-2 text-[11px] leading-relaxed text-ink-muted">
-                    “{item.excerpt}”
-                  </blockquote>
-                )}
-              </div>
-              <div className="mt-3 border-t border-line/70 pt-2 text-[11px] text-ink-subtle">
-                来源类型：{item.source_type}
-              </div>
-            </article>
-          ))}
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-2 text-[11px] text-ink-subtle">
+                  <span>线索类型：{categoryLabel}</span>
+                  {relatedPeople.length > 0 && (
+                    <span className="truncate">
+                      关联人物：{relatedPeople.join("、")}
+                    </span>
+                  )}
+                </div>
+              </article>
+            );
+          })}
         </div>
       ) : (
         <EmptyState

@@ -194,3 +194,35 @@ const graphStatusNames: Record<string, string> = {
 export function graphStatusName(status: string): string {
   return graphStatusNames[status] ?? "待确认";
 }
+
+const clueCategoryNames: Record<string, string> = {
+  key_clue: "关键线索",
+  misdirection: "误导线索",
+  foreshadowing: "伏笔",
+  contradiction: "矛盾点",
+  alibi: "不在场证明",
+  physical_evidence: "物证",
+  testimony: "证词",
+  character_background: "人物背景",
+  motive_opportunity: "动机与机会",
+  text: "文本线索",
+  citation: "原文依据",
+};
+
+export function clueCategoryName(category: string | null | undefined): string {
+  if (!category) return "线索";
+  return clueCategoryNames[category.trim().toLocaleLowerCase("en-US")] ?? category;
+}
+
+const clueLifecycleNames: Record<string, string> = {
+  discovered: "已发现",
+  suspected: "怀疑中",
+  verified: "已验证",
+  refuted: "已推翻",
+  resolved: "已回收",
+};
+
+export function clueLifecycleName(stage: string | null | undefined): string {
+  if (!stage) return "";
+  return clueLifecycleNames[stage.trim().toLocaleLowerCase("en-US")] ?? stage;
+}

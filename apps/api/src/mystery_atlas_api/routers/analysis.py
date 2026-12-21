@@ -2,7 +2,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from ..analysis_dispatch import schedule_analysis
+from ..analysis_dispatch import schedule_analysis, schedule_clue_refresh
 from ..analysis_retry import (
     can_manage_analysis,
     can_restart_from_beginning,
@@ -13,7 +13,7 @@ from ..book_structure import reparse_import_structure
 from ..config import get_settings
 from ..database import get_session
 from ..models import AnalysisJob, BookImport, Edition, User, Work
-from ..schemas import AnalysisJobDetailResponse
+from ..schemas import AnalysisJobDetailResponse, ClueRefreshResponse
 from ..security import get_current_user
 
 router = APIRouter(prefix="/analysis-jobs", tags=["analysis jobs"])
@@ -238,3 +238,34 @@ def reanalyze_completed(
     session.commit()
     session.refresh(job)
     return job
+
+
+@router.post(
+    "/{job_id}/refresh-clues",
+    response_model=ClueRefreshResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def refresh_completed_clues(
+    job_id: str,
+    background_tasks: BackgroundTasks,
+    user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+) -> ClueRefreshResponse:
+    """Re-extract clues for a completed work by reusing its existing analysis results."""
+    job = session.get(AnalysisJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="分析任务不存在")
+    work = session.get(Work, job.work_id)
+    edition = session.get(Edition, job.edition_id)
+    if work is None or edition is None or edition.work_id != work.id:
+        raise HTTPException(status_code=404, detail="作品或版本不存在")
+    if not can_manage_analysis(user, work, edition):
+        raise HTTPException(status_code=403, detail="无权重处理线索")
+    if job.status != "completed" or job.track != "full":
+        raise HTTPException(status_code=409, detail="仅支持对已完成的整书分析重处理线索")
+    refresh_status = schedule_clue_refresh(job, background_tasks, get_settings())
+    return ClueRefreshResponse(
+        job_id=job.id,
+        work_id=work.id,
+        status=refresh_status,
+    )

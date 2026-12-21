@@ -6,9 +6,9 @@ import logging
 import re
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from threading import Lock
+from threading import Event, Lock
 from typing import Any
 
 from pydantic import BaseModel
@@ -45,7 +45,8 @@ from .contracts import (
     SourceCitation,
     TimelineEvent,
 )
-from .investigation import VERSION, investigate
+from .clues import extract_clues
+from .investigation import VERSION, case_names, investigate, reread
 from .model_adapters import ModelContentIdleError, ModelOutputTruncatedError, ModelResponseError
 
 logger = logging.getLogger(__name__)
@@ -811,6 +812,9 @@ def _segment_prompt(
         "the stable enum codes from the response schema. "
         "Separate explicit author statements from your inferences. Every factual "
         "finding must carry a short verbatim excerpt copied from this segment. "
+        "In chapter evidence, summarize investigative observations in your own "
+        "Simplified Chinese words instead of copying the excerpt verbatim; omit "
+        "ordinary descriptions with no mystery value. "
         "Do not infer facts from later chapters. Citation.chapter must equal the "
         "current chapter number. If the source chapter heading is only an ordinal "
         "(for example, '第三章' or 'Chapter 3'), chapter_title must be a concise, "
@@ -2235,257 +2239,359 @@ def analyze_book(
     if len(ordered_chapters) != total_chapters:
         raise RuntimeError("one or more chapters did not produce an analysis")
 
-    parts = active_checkpoint.parts
-    if not parts:
-        _notify(on_progress, "book_synthesis", 55, "synthesizing chapter groups")
-        source_chapters = {chapter.number: chapter for chapter in book.chapters}
-        parts = _synthesize_parts(
+    # The independent case reread only needs the source text and the chapter people, so
+    # it starts now and runs alongside whole-book synthesis instead of waiting for 92%.
+    # Prompts, windows and merge order are unchanged, so results and cache keys match.
+    case_cancelled = Event()
+    case_status: dict[str, Any] = {"visible": False, "done": 0, "total": 0}
+    case_status_lock = Lock()
+
+    def case_reread_step(done: int, total: int) -> None:
+        with case_status_lock:
+            case_status.update(done=done, total=total)
+            visible = case_status["visible"]
+        if visible:
+            _notify(
+                on_progress,
+                "full_book_reconciliation",
+                92,
+                f"原文独立重读：已完成 {done}/{total} 步",
+            )
+
+    def save_case_checkpoint(**updates: Any) -> None:
+        # A failed analysis must not let a late background write clobber a retry.
+        if not case_cancelled.is_set():
+            save_checkpoint(**updates)
+
+    case_executor: ThreadPoolExecutor | None = None
+    case_future: Future[Any] | None = None
+    if v2 and config.max_concurrency > 1:
+        case_executor = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="analysis-case-reread"
+        )
+        case_future = case_executor.submit(
+            reread,
+            book,
             adapter,
             config,
-            ordered_chapters,
-            source_chapters,
-            on_batch_completed=lambda completed, total: _notify(
-                on_progress,
-                "book_synthesis",
-                55 + round(completed / total * 9),
-                f"{completed}/{total} chapter groups synthesized",
-            ),
+            active_checkpoint,
+            save_case_checkpoint,
+            _verify_citation,
+            names=case_names(active_checkpoint.chapters),
+            on_step=case_reread_step,
+            cancelled=case_cancelled,
         )
-        save_checkpoint(parts=parts)
 
-    source_chapters = {chapter.number: chapter for chapter in book.chapters}
-    verified_chapters = _walk_and_verify(ordered_chapters, source_chapters)
-    verified_parts = _walk_and_verify(parts, source_chapters)
-    citation_catalog = _verified_citation_catalog(
-        [verified_chapters, verified_parts]
-    )
-
-    synthesis = active_checkpoint.synthesis
-    if synthesis is None:
-        _notify(
-            on_progress,
-            "book_synthesis",
-            65,
-            f"{len(parts)} parts verified; merging whole-book claims",
-        )
-        claims = active_checkpoint.book_claims
-        if claims is None:
-            candidates = _claim_candidates(verified_parts, citation_catalog)
-            claim_batches = dict(active_checkpoint.claim_merge_batches)
-            claim_splits = set(active_checkpoint.claim_merge_splits)
-
-            def save_claim_batch(key: str, result: ClaimMergeResult) -> None:
-                claim_batches[key] = result
-                save_checkpoint(claim_merge_batches=dict(claim_batches))
-                completed = len(claim_batches)
-                batch_label = "batch" if completed == 1 else "batches"
-                _notify(
+    try:
+        parts = active_checkpoint.parts
+        if not parts:
+            _notify(on_progress, "book_synthesis", 55, "synthesizing chapter groups")
+            source_chapters = {chapter.number: chapter for chapter in book.chapters}
+            parts = _synthesize_parts(
+                adapter,
+                config,
+                ordered_chapters,
+                source_chapters,
+                on_batch_completed=lambda completed, total: _notify(
                     on_progress,
                     "book_synthesis",
-                    min(69, 65 + completed),
-                    f"{completed} claim {batch_label} merged",
-                )
-
-            def save_claim_split(key: str) -> None:
-                claim_splits.add(key)
-                save_checkpoint(claim_merge_splits=set(claim_splits))
-
-            claims, claim_contradictions, claim_uncertainties = (
-                _merge_claims_adaptively(
-                    adapter,
-                    model=config.reading_model,
-                    candidates=candidates,
-                    catalog=citation_catalog,
-                    cached_batches=claim_batches,
-                    on_batch=save_claim_batch,
-                    max_batch_chars=config.synthesis_batch_chars,
-                    max_concurrency=config.max_concurrency,
-                    split_keys=claim_splits,
-                    on_split_decided=save_claim_split,
-                )
+                    55 + round(completed / total * 9),
+                    f"{completed}/{total} chapter groups synthesized",
+                ),
             )
-            save_checkpoint(
-                book_claims=claims,
-                claim_contradictions=claim_contradictions,
-                claim_uncertainties=claim_uncertainties,
-            )
-        else:
-            claim_contradictions = active_checkpoint.claim_contradictions
-            claim_uncertainties = active_checkpoint.claim_uncertainties
+            save_checkpoint(parts=parts)
 
-        timeline = _merge_verified_timeline(verified_parts)
-        editorial = active_checkpoint.editorial
-        if editorial is None:
+        source_chapters = {chapter.number: chapter for chapter in book.chapters}
+        verified_chapters = _walk_and_verify(ordered_chapters, source_chapters)
+        verified_parts = _walk_and_verify(parts, source_chapters)
+        citation_catalog = _verified_citation_catalog(
+            [verified_chapters, verified_parts]
+        )
+
+        synthesis = active_checkpoint.synthesis
+        if synthesis is None:
             _notify(
                 on_progress,
                 "book_synthesis",
-                70,
-                "generating evidence-bounded reader report",
+                65,
+                f"{len(parts)} parts verified; merging whole-book claims",
             )
-            editorial_sections: dict[str, BaseModel] = {
-                key: value
-                for key, value in {
-                    "structure": active_checkpoint.editorial_structure,
-                    "interpretation": active_checkpoint.editorial_interpretation,
-                    "mysteries": active_checkpoint.editorial_mysteries,
-                }.items()
-                if value is not None
-            }
+            claims = active_checkpoint.book_claims
+            if claims is None:
+                candidates = _claim_candidates(verified_parts, citation_catalog)
+                claim_batches = dict(active_checkpoint.claim_merge_batches)
+                claim_splits = set(active_checkpoint.claim_merge_splits)
 
-            def save_editorial_section(key: str, result: BaseModel) -> None:
-                editorial_sections[key] = result
-                save_checkpoint(**{f"editorial_{key}": result})
+                def save_claim_batch(key: str, result: ClaimMergeResult) -> None:
+                    claim_batches[key] = result
+                    save_checkpoint(claim_merge_batches=dict(claim_batches))
+                    completed = len(claim_batches)
+                    batch_label = "batch" if completed == 1 else "batches"
+                    _notify(
+                        on_progress,
+                        "book_synthesis",
+                        min(69, 65 + completed),
+                        f"{completed} claim {batch_label} merged",
+                    )
+
+                def save_claim_split(key: str) -> None:
+                    claim_splits.add(key)
+                    save_checkpoint(claim_merge_splits=set(claim_splits))
+
+                claims, claim_contradictions, claim_uncertainties = (
+                    _merge_claims_adaptively(
+                        adapter,
+                        model=config.reading_model,
+                        candidates=candidates,
+                        catalog=citation_catalog,
+                        cached_batches=claim_batches,
+                        on_batch=save_claim_batch,
+                        max_batch_chars=config.synthesis_batch_chars,
+                        max_concurrency=config.max_concurrency,
+                        split_keys=claim_splits,
+                        on_split_decided=save_claim_split,
+                    )
+                )
+                save_checkpoint(
+                    book_claims=claims,
+                    claim_contradictions=claim_contradictions,
+                    claim_uncertainties=claim_uncertainties,
+                )
+            else:
+                claim_contradictions = active_checkpoint.claim_contradictions
+                claim_uncertainties = active_checkpoint.claim_uncertainties
+
+            timeline = _merge_verified_timeline(verified_parts)
+            editorial = active_checkpoint.editorial
+            if editorial is None:
                 _notify(
                     on_progress,
                     "book_synthesis",
-                    min(77, 71 + len(editorial_sections) * 2),
-                    f"{len(editorial_sections)}/3 reader report sections generated",
+                    70,
+                    "generating evidence-bounded reader report",
                 )
+                editorial_sections: dict[str, BaseModel] = {
+                    key: value
+                    for key, value in {
+                        "structure": active_checkpoint.editorial_structure,
+                        "interpretation": active_checkpoint.editorial_interpretation,
+                        "mysteries": active_checkpoint.editorial_mysteries,
+                    }.items()
+                    if value is not None
+                }
 
-            def mark_editorial_split() -> None:
-                save_checkpoint(editorial_split=True)
-                _notify(
-                    on_progress,
-                    "book_synthesis",
-                    71,
-                    "large reader report split into 3 sections",
+                def save_editorial_section(key: str, result: BaseModel) -> None:
+                    editorial_sections[key] = result
+                    save_checkpoint(**{f"editorial_{key}": result})
+                    _notify(
+                        on_progress,
+                        "book_synthesis",
+                        min(77, 71 + len(editorial_sections) * 2),
+                        f"{len(editorial_sections)}/3 reader report sections generated",
+                    )
+
+                def mark_editorial_split() -> None:
+                    save_checkpoint(editorial_split=True)
+                    _notify(
+                        on_progress,
+                        "book_synthesis",
+                        71,
+                        "large reader report split into 3 sections",
+                    )
+
+                editorial = _generate_editorial_adaptively(
+                    adapter,
+                    model=config.reading_model,
+                    prompt=_editorial_prompt(
+                        book,
+                        verified_parts,
+                        timeline,
+                        claims,
+                    ),
+                    split_mode=active_checkpoint.editorial_split,
+                    cached_sections=editorial_sections,
+                    on_split=mark_editorial_split,
+                    on_section=save_editorial_section,
                 )
+                save_checkpoint(editorial=editorial)
 
-            editorial = _generate_editorial_adaptively(
-                adapter,
-                model=config.reading_model,
-                prompt=_editorial_prompt(
-                    book,
-                    verified_parts,
-                    timeline,
-                    claims,
+            editorial_payload = editorial.model_dump(
+                mode="python",
+                exclude={"contradictions", "uncertainties"},
+            )
+            synthesis = BookSynthesis(
+                **editorial_payload,
+                timeline=timeline,
+                claims=claims,
+                contradictions=list(
+                    dict.fromkeys(
+                        [*editorial.contradictions, *claim_contradictions]
+                    )
                 ),
-                split_mode=active_checkpoint.editorial_split,
-                cached_sections=editorial_sections,
-                on_split=mark_editorial_split,
-                on_section=save_editorial_section,
+                uncertainties=list(
+                    dict.fromkeys(
+                        [*editorial.uncertainties, *claim_uncertainties]
+                    )
+                ),
             )
-            save_checkpoint(editorial=editorial)
+            save_checkpoint(synthesis=synthesis)
 
-        editorial_payload = editorial.model_dump(
-            mode="python",
-            exclude={"contradictions", "uncertainties"},
+        verified_synthesis = _walk_and_verify(synthesis, source_chapters)
+        citation_catalog.update(_verified_citation_catalog(verified_synthesis))
+        evidence_index = _deduplicate_evidence(verified_chapters)
+        all_pre_reconciliation = _all_citations(verified_chapters) + _all_citations(
+            verified_synthesis
         )
-        synthesis = BookSynthesis(
-            **editorial_payload,
-            timeline=timeline,
-            claims=claims,
-            contradictions=list(
-                dict.fromkeys(
-                    [*editorial.contradictions, *claim_contradictions]
+        verified_count = sum(item.verified for item in all_pre_reconciliation)
+        if active_checkpoint.reconciliation is None:
+            _notify(
+                on_progress,
+                "evidence_verification",
+                78,
+                f"{verified_count}/{len(all_pre_reconciliation)} citations verified",
+            )
+
+        reconciliation = active_checkpoint.reconciliation
+        if reconciliation is None:
+            _notify(
+                on_progress,
+                "full_book_reconciliation",
+                82,
+                "auditing whole-book claims against verified evidence",
+            )
+            if verified_synthesis.claims:
+                audit_batches = dict(active_checkpoint.claim_audit_batches)
+                audit_splits = set(active_checkpoint.claim_audit_splits)
+
+                def save_audit_batch(key: str, result: ClaimAuditResult) -> None:
+                    audit_batches[key] = result
+                    save_checkpoint(claim_audit_batches=dict(audit_batches))
+                    completed = len(audit_batches)
+                    batch_label = "batch" if completed == 1 else "batches"
+                    _notify(
+                        on_progress,
+                        "full_book_reconciliation",
+                        min(91, 82 + completed),
+                        f"{completed} claim audit {batch_label} completed",
+                    )
+
+                def save_audit_split(key: str) -> None:
+                    audit_splits.add(key)
+                    save_checkpoint(claim_audit_splits=set(audit_splits))
+
+                reconciliation = _audit_claims_adaptively(
+                    adapter,
+                    model=config.reconciliation_model,
+                    claims=verified_synthesis.claims,
+                    catalog=citation_catalog,
+                    cached_batches=audit_batches,
+                    on_batch=save_audit_batch,
+                    max_batch_chars=config.synthesis_batch_chars,
+                    max_concurrency=config.max_concurrency,
+                    split_keys=audit_splits,
+                    on_split_decided=save_audit_split,
                 )
-            ),
-            uncertainties=list(
-                dict.fromkeys(
-                    [*editorial.uncertainties, *claim_uncertainties]
-                )
-            ),
-        )
-        save_checkpoint(synthesis=synthesis)
-
-    verified_synthesis = _walk_and_verify(synthesis, source_chapters)
-    citation_catalog.update(_verified_citation_catalog(verified_synthesis))
-    evidence_index = _deduplicate_evidence(verified_chapters)
-    all_pre_reconciliation = _all_citations(verified_chapters) + _all_citations(
-        verified_synthesis
-    )
-    verified_count = sum(item.verified for item in all_pre_reconciliation)
-    if active_checkpoint.reconciliation is None:
-        _notify(
-            on_progress,
-            "evidence_verification",
-            78,
-            f"{verified_count}/{len(all_pre_reconciliation)} citations verified",
-        )
-
-    reconciliation = active_checkpoint.reconciliation
-    if reconciliation is None:
-        _notify(
-            on_progress,
-            "full_book_reconciliation",
-            82,
-            "auditing whole-book claims against verified evidence",
-        )
-        if verified_synthesis.claims:
-            audit_batches = dict(active_checkpoint.claim_audit_batches)
-            audit_splits = set(active_checkpoint.claim_audit_splits)
-
-            def save_audit_batch(key: str, result: ClaimAuditResult) -> None:
-                audit_batches[key] = result
-                save_checkpoint(claim_audit_batches=dict(audit_batches))
-                completed = len(audit_batches)
-                batch_label = "batch" if completed == 1 else "batches"
-                _notify(
-                    on_progress,
-                    "full_book_reconciliation",
-                    min(91, 82 + completed),
-                    f"{completed} claim audit {batch_label} completed",
-                )
-
-            def save_audit_split(key: str) -> None:
-                audit_splits.add(key)
-                save_checkpoint(claim_audit_splits=set(audit_splits))
-
-            reconciliation = _audit_claims_adaptively(
+            else:
+                reconciliation = ReconciliationResult()
+            save_checkpoint(reconciliation=reconciliation)
+        verified_reconciliation = _walk_and_verify(reconciliation, source_chapters)
+        investigation = []
+        clues = []
+        warnings = []
+        if v2:
+            with case_status_lock:
+                case_status["visible"] = True
+                done, total = case_status["done"], case_status["total"]
+            _notify(
+                on_progress,
+                "full_book_reconciliation",
+                92,
+                f"原文独立重读：已完成 {done}/{total} 步"
+                if case_future is not None and not case_future.done() and total
+                else "rereading source and checking case evidence",
+            )
+            case_facts = case_future.result() if case_future is not None else None
+            investigation, warnings = investigate(
+                book,
                 adapter,
-                model=config.reconciliation_model,
-                claims=verified_synthesis.claims,
-                catalog=citation_catalog,
-                cached_batches=audit_batches,
-                on_batch=save_audit_batch,
-                max_batch_chars=config.synthesis_batch_chars,
-                max_concurrency=config.max_concurrency,
-                split_keys=audit_splits,
-                on_split_decided=save_audit_split,
+                config,
+                active_checkpoint,
+                save_checkpoint,
+                _verify_citation,
+                verified_reconciliation,
+                facts=case_facts,
+                on_progress=lambda value, detail: _notify(
+                    on_progress, "full_book_reconciliation", value, detail
+                ),
             )
-        else:
-            reconciliation = ReconciliationResult()
-        save_checkpoint(reconciliation=reconciliation)
-    verified_reconciliation = _walk_and_verify(reconciliation, source_chapters)
-    investigation = []
-    warnings = []
-    if v2:
-        _notify(on_progress, "full_book_reconciliation", 92, "rereading source and checking case evidence")
-        investigation, warnings = investigate(book, adapter, config, active_checkpoint, save_checkpoint,
-                                               _verify_citation, verified_reconciliation)
-    if v2:
-        indexed = {item.evidence_id for item in evidence_index}
-        for citation in _all_citations(verified_reconciliation):
-            evidence_id=_citation_id(citation)
-            if citation.verified and evidence_id not in indexed:
-                evidence_index.append(EvidenceFinding(evidence_id=evidence_id, title=f"第 {citation.chapter} 章原文依据",
-                    summary=citation.excerpt,source_type="citation",citation=citation))
-                indexed.add(evidence_id)
-    all_citations = all_pre_reconciliation + _all_citations(verified_reconciliation) + _all_citations(investigation)
-    verified_count = sum(item.verified for item in all_citations)
-    unverified = len(all_citations) - verified_count
-    if unverified:
-        warnings.append(
-            f"{unverified} citation(s) could not be located verbatim in the source"
+        if v2:
+            indexed = {item.evidence_id for item in evidence_index}
+            for citation in [
+                *_all_citations(verified_reconciliation),
+                *_all_citations(investigation),
+            ]:
+                evidence_id = _citation_id(citation)
+                if citation.verified and evidence_id not in indexed:
+                    evidence_index.append(
+                        EvidenceFinding(
+                            evidence_id=evidence_id,
+                            title=f"第 {citation.chapter} 章原文依据",
+                            summary=citation.excerpt,
+                            source_type="citation",
+                            citation=citation,
+                        )
+                    )
+                    indexed.add(evidence_id)
+            _notify(
+                on_progress,
+                "full_book_reconciliation",
+                95,
+                "extracting investigative clues and lifecycles",
+            )
+            clues = extract_clues(
+                chapters=verified_chapters,
+                synthesis=verified_synthesis,
+                reconciliation=verified_reconciliation,
+                investigation=investigation,
+                evidence_index=evidence_index,
+                adapter=adapter,
+                model=config.reading_model,
+                checkpoint=active_checkpoint,
+                save=save_checkpoint,
+                max_concurrency=config.max_concurrency,
+            )
+        all_citations = all_pre_reconciliation + _all_citations(verified_reconciliation) + _all_citations(investigation)
+        verified_count = sum(item.verified for item in all_citations)
+        unverified = len(all_citations) - verified_count
+        if unverified:
+            warnings.append(
+                f"{unverified} citation(s) could not be located verbatim in the source"
+            )
+        if reconciliation.unsupported_claims:
+            warnings.append(
+                f"{len(reconciliation.unsupported_claims)} unsupported claim(s) require review"
+            )
+        audit = EvidenceAudit(
+            total_citations=len(all_citations),
+            verified_citations=verified_count,
+            unverified_citations=unverified,
+            coverage=verified_count / len(all_citations) if all_citations else 0,
+            warnings=warnings,
         )
-    if reconciliation.unsupported_claims:
-        warnings.append(
-            f"{len(reconciliation.unsupported_claims)} unsupported claim(s) require review"
-        )
-    audit = EvidenceAudit(
-        total_citations=len(all_citations),
-        verified_citations=verified_count,
-        unverified_citations=unverified,
-        coverage=verified_count / len(all_citations) if all_citations else 0,
-        warnings=warnings,
-    )
-    _notify(on_progress, "full_book_reconciliation", 92, "whole-book claims reconciled")
+        _notify(on_progress, "full_book_reconciliation", 96, "whole-book claims reconciled")
+    except BaseException:
+        case_cancelled.set()
+        raise
+    finally:
+        if case_executor is not None:
+            case_executor.shutdown(wait=False, cancel_futures=True)
 
     calls = records()
     prices = [call.get("estimated_cny") for call in calls]
     return BookAnalysis(
-        schema_version="2.0" if v2 else "1.0",
+        schema_version="2.1" if v2 else "1.0",
         investigation=investigation,
+        clues=clues,
         engine={"version":VERSION if v2 else "1.0","prompt_version":VERSION,"reading_model":config.reading_model,
                 "truth_model":config.reconciliation_model,"calls":calls,
                 "elapsed_ms":elapsed(),

@@ -200,6 +200,79 @@ def _send_to_celery(job_id: str) -> None:
     app.send_task("analyzer.analyze_edition", args=[job_id])
 
 
+def _run_clue_refresh_inline(job_id: str) -> None:
+    from mystery_atlas_analyzer.runner import run_clue_refresh_job
+
+    try:
+        run_clue_refresh_job(job_id)
+    except Exception as exc:
+        logger.error(
+            "Clue refresh for job %s failed (%s)",
+            job_id,
+            type(exc).__name__,
+        )
+
+
+def _spawn_clue_refresh_inline(job_id: str) -> None:
+    project_root = Path(__file__).resolve().parents[4]
+    api_source = project_root / "apps" / "api" / "src"
+    analyzer_source = project_root / "workers" / "analyzer" / "src"
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.pathsep.join(
+        [
+            str(api_source),
+            str(analyzer_source),
+            env.get("PYTHONPATH", ""),
+        ]
+    ).rstrip(os.pathsep)
+    command = [
+        sys.executable,
+        "-c",
+        (
+            "import sys; "
+            "from mystery_atlas_api.analysis_dispatch import _run_clue_refresh_inline; "
+            "_run_clue_refresh_inline(sys.argv[1])"
+        ),
+        job_id,
+    ]
+    process_options: dict[str, object] = {
+        "cwd": project_root,
+        "env": env,
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
+    if os.name == "nt":
+        process_options["creationflags"] = subprocess.CREATE_NO_WINDOW
+    else:
+        process_options["start_new_session"] = True
+    try:
+        subprocess.Popen(command, **process_options)
+    except Exception:
+        logger.error("Could not start clue refresh worker for job %s", job_id)
+
+
+def _send_clue_refresh_to_celery(job_id: str) -> None:
+    from mystery_atlas_analyzer.tasks import app
+
+    app.send_task("analyzer.refresh_clues", args=[job_id])
+
+
+def schedule_clue_refresh(
+    job: AnalysisJob,
+    background_tasks: BackgroundTasks,
+    settings: Settings | None = None,
+) -> str:
+    current = settings or get_settings()
+    if not ai_analysis_configured(current):
+        return "waiting_configuration"
+    if current.analysis_execution == "celery":
+        background_tasks.add_task(_send_clue_refresh_to_celery, job.id)
+    else:
+        background_tasks.add_task(_spawn_clue_refresh_inline, job.id)
+    return "queued"
+
+
 def _reset_runtime_telemetry(job: AnalysisJob) -> None:
     job.heartbeat_at = None
     job.current_call_id = None

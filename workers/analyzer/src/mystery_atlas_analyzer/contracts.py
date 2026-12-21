@@ -45,6 +45,206 @@ class EvidenceFinding(BaseModel):
     citation: SourceCitation
 
 
+ClueCategory = Literal[
+    "key_clue",
+    "misdirection",
+    "foreshadowing",
+    "contradiction",
+    "alibi",
+    "physical_evidence",
+    "testimony",
+    "character_background",
+    "motive_opportunity",
+]
+
+_CLUE_CATEGORY_ALIASES: dict[str, ClueCategory] = {
+    "clue": "key_clue",
+    "critical_clue": "key_clue",
+    "core_clue": "key_clue",
+    "关键线索": "key_clue",
+    "核心线索": "key_clue",
+    "red_herring": "misdirection",
+    "false_clue": "misdirection",
+    "误导": "misdirection",
+    "误导线索": "misdirection",
+    "payoff": "foreshadowing",
+    "setup": "foreshadowing",
+    "伏笔": "foreshadowing",
+    "伏笔回收": "foreshadowing",
+    "conflict": "contradiction",
+    "inconsistency": "contradiction",
+    "discrepancy": "contradiction",
+    "矛盾": "contradiction",
+    "矛盾点": "contradiction",
+    "time_alibi": "alibi",
+    "timeline_alibi": "alibi",
+    "不在场证明": "alibi",
+    "physical": "physical_evidence",
+    "object": "physical_evidence",
+    "artifact": "physical_evidence",
+    "物证": "physical_evidence",
+    "witness": "testimony",
+    "statement": "testimony",
+    "证词": "testimony",
+    "目击证词": "testimony",
+    "background": "character_background",
+    "identity": "character_background",
+    "psychology": "character_background",
+    "人物背景": "character_background",
+    "身份线索": "character_background",
+    "motive": "motive_opportunity",
+    "opportunity": "motive_opportunity",
+    "means": "motive_opportunity",
+    "动机": "motive_opportunity",
+    "作案动机": "motive_opportunity",
+    "动机与机会": "motive_opportunity",
+}
+_CLUE_CATEGORY_VALUES = frozenset(get_args(ClueCategory))
+
+CLUE_CATEGORY_LABELS: dict[str, str] = {
+    "key_clue": "关键线索",
+    "misdirection": "误导线索",
+    "foreshadowing": "伏笔",
+    "contradiction": "矛盾点",
+    "alibi": "不在场证明",
+    "physical_evidence": "物证",
+    "testimony": "证词",
+    "character_background": "人物背景",
+    "motive_opportunity": "动机与机会",
+}
+
+ClueLifecycleStage = Literal[
+    "discovered",
+    "suspected",
+    "verified",
+    "refuted",
+    "resolved",
+]
+
+_CLUE_LIFECYCLE_ALIASES: dict[str, ClueLifecycleStage] = {
+    "found": "discovered",
+    "introduced": "discovered",
+    "initial": "discovered",
+    "发现": "discovered",
+    "questioned": "suspected",
+    "pending": "suspected",
+    "uncertain": "suspected",
+    "inferred": "suspected",
+    "怀疑": "suspected",
+    "待验证": "suspected",
+    "confirmed": "verified",
+    "validated": "verified",
+    "supported": "verified",
+    "验证": "verified",
+    "已验证": "verified",
+    "disproved": "refuted",
+    "debunked": "refuted",
+    "overturned": "refuted",
+    "unsupported": "refuted",
+    "推翻": "refuted",
+    "已推翻": "refuted",
+    "paid_off": "resolved",
+    "closed": "resolved",
+    "explained": "resolved",
+    "回收": "resolved",
+    "已回收": "resolved",
+}
+_CLUE_LIFECYCLE_VALUES = frozenset(get_args(ClueLifecycleStage))
+
+CLUE_LIFECYCLE_LABELS: dict[str, str] = {
+    "discovered": "已发现",
+    "suspected": "怀疑中",
+    "verified": "已验证",
+    "refuted": "已推翻",
+    "resolved": "已回收",
+}
+
+
+class ClueLifecycleStep(BaseModel):
+    stage: ClueLifecycleStage = "discovered"
+    chapter: int = Field(ge=1)
+    note: str = Field(default="", max_length=300)
+
+    @field_validator("stage", mode="before")
+    @classmethod
+    def normalize_stage(cls, value: Any) -> str:
+        raw = str(value or "discovered").strip()
+        normalized = raw.casefold().replace(" ", "_").replace("-", "_")
+        mapped = _CLUE_LIFECYCLE_ALIASES.get(raw) or _CLUE_LIFECYCLE_ALIASES.get(normalized, normalized)
+        return mapped if mapped in _CLUE_LIFECYCLE_VALUES else "discovered"
+
+
+class ClueCandidateDecision(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    summary: str = Field(min_length=1, max_length=600)
+    reasoning_value: str = Field(min_length=1, max_length=400)
+    category: ClueCategory = "key_clue"
+    status: Literal["confirmed", "inferred", "disputed", "uncertain"] = "uncertain"
+    lifecycle_stage: ClueLifecycleStage = "discovered"
+    first_chapter: int = Field(ge=1)
+    resolved_chapter: int | None = Field(default=None, ge=1)
+    related_people: list[str] = Field(default_factory=list)
+    related_events: list[str] = Field(default_factory=list)
+    related_cases: list[str] = Field(default_factory=list)
+    related_claims: list[str] = Field(default_factory=list)
+    lifecycle_history: list[ClueLifecycleStep] = Field(default_factory=list)
+    evidence_ids: list[str] = Field(default_factory=list)
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def normalize_category(cls, value: Any) -> str:
+        raw = str(value or "key_clue").strip()
+        normalized = raw.casefold().replace(" ", "_").replace("-", "_")
+        mapped = _CLUE_CATEGORY_ALIASES.get(raw) or _CLUE_CATEGORY_ALIASES.get(normalized, normalized)
+        return mapped if mapped in _CLUE_CATEGORY_VALUES else "key_clue"
+
+    @field_validator("lifecycle_stage", mode="before")
+    @classmethod
+    def normalize_lifecycle_stage(cls, value: Any) -> str:
+        raw = str(value or "discovered").strip()
+        normalized = raw.casefold().replace(" ", "_").replace("-", "_")
+        mapped = _CLUE_LIFECYCLE_ALIASES.get(raw) or _CLUE_LIFECYCLE_ALIASES.get(normalized, normalized)
+        return mapped if mapped in _CLUE_LIFECYCLE_VALUES else "discovered"
+
+
+class ClueExtractionResult(BaseModel):
+    clues: list[ClueCandidateDecision] = Field(default_factory=list)
+
+
+class ClueFinding(BaseModel):
+    clue_id: str = ""
+    title: str = Field(min_length=1, max_length=120)
+    summary: str = Field(min_length=1, max_length=600)
+    reasoning_value: str = Field(min_length=1, max_length=400)
+    category: ClueCategory = "key_clue"
+    status: Literal["confirmed", "inferred", "disputed", "uncertain"] = "uncertain"
+    lifecycle_stage: ClueLifecycleStage = "discovered"
+    first_chapter: int = Field(ge=1)
+    resolved_chapter: int | None = Field(default=None, ge=1)
+    related_people: list[str] = Field(default_factory=list)
+    related_events: list[str] = Field(default_factory=list)
+    related_cases: list[str] = Field(default_factory=list)
+    related_claims: list[str] = Field(default_factory=list)
+    lifecycle_history: list[ClueLifecycleStep] = Field(default_factory=list)
+    citations: list[SourceCitation] = Field(min_length=1, max_length=8)
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def normalize_category(cls, value: Any) -> str:
+        raw = str(value or "key_clue").strip()
+        normalized = raw.casefold().replace(" ", "_").replace("-", "_")
+        mapped = _CLUE_CATEGORY_ALIASES.get(raw) or _CLUE_CATEGORY_ALIASES.get(normalized, normalized)
+        return mapped if mapped in _CLUE_CATEGORY_VALUES else "key_clue"
+
+    @field_validator("lifecycle_stage", mode="before")
+    @classmethod
+    def normalize_lifecycle_stage(cls, value: Any) -> str:
+        raw = str(value or "discovered").strip()
+        normalized = raw.casefold().replace(" ", "_").replace("-", "_")
+        mapped = _CLUE_LIFECYCLE_ALIASES.get(raw) or _CLUE_LIFECYCLE_ALIASES.get(normalized, normalized)
+        return mapped if mapped in _CLUE_LIFECYCLE_VALUES else "discovered"
+
+
 class PersonFinding(BaseModel):
     name: str
     aliases: list[str] = Field(default_factory=list)
@@ -362,6 +562,9 @@ class AnalysisCheckpoint(BaseModel):
     case_batches: dict[str, CaseFile] = Field(default_factory=dict)
     case_audit: ClaimAuditResult | None = None
     case_reviews: dict[str, ClaimAuditResult] = Field(default_factory=dict)
+    clue_batches: dict[str, ClueExtractionResult] = Field(default_factory=dict)
+    clue_splits: set[str] = Field(default_factory=set)
+    clues: list[ClueFinding] | None = None
     chapters: list[ChapterAnalysis] = Field(default_factory=list)
     chapter_work: dict[str, ChapterWorkCheckpoint] = Field(default_factory=dict)
     parts: list[PartSynthesis] = Field(default_factory=list)
@@ -395,6 +598,7 @@ class BookAnalysis(BaseModel):
     schema_version: str = "1.0"
     engine: dict[str, Any] = Field(default_factory=dict)
     investigation: list[CaseFact] = Field(default_factory=list)
+    clues: list[ClueFinding] = Field(default_factory=list)
     work_id: str
     edition_id: str
     title: str

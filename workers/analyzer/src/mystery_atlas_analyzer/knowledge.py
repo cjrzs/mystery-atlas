@@ -2,11 +2,15 @@
 
 from collections import defaultdict
 from hashlib import sha256
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from .contracts import BookAnalysis
+from .clues import (
+    normalize_comparable_text,
+    project_clue_for_chapter,
+)
+from .contracts import BookAnalysis, CLUE_CATEGORY_LABELS
 
 
 class GraphQuote(BaseModel):
@@ -24,6 +28,11 @@ class KnowledgeNode(BaseModel):
     order: int = 0
     story_time: str = ""
     aliases: list[str] = Field(default_factory=list)
+    clue_category: str = ""
+    reasoning_value: str = ""
+    lifecycle_stage: str = ""
+    resolved_chapter: int | None = None
+    lifecycle_history: list[dict[str, Any]] = Field(default_factory=list)
     id: str
     name: str
     role: str
@@ -79,17 +88,37 @@ ROLES = {
     "trick": "诡计",
     "deduction": "推论",
     "truth": "真相",
+    "claim": "观点推论",
     "evidence": "原文证据",
 }
+
+_CLUE_ROLE_NAMES = dict(CLUE_CATEGORY_LABELS)
 
 
 def uid(*parts):
     return "kg-" + sha256(repr(parts).encode()).hexdigest()[:24]
 
 
+def _text_matches(target: str, candidate: str) -> bool:
+    left = normalize_comparable_text(target)
+    right = normalize_comparable_text(candidate)
+    if not left or not right:
+        return False
+    if left == right:
+        return True
+    shorter, longer = (left, right) if len(left) <= len(right) else (right, left)
+    return len(shorter) >= 4 and shorter in longer
+
+
 def knowledge_graph(slug: str, horizon: int, report: BookAnalysis) -> KnowledgeGraph:
-    nodes, edges, names = {}, {}, {}
-    aliases = defaultdict(set)
+    nodes: dict[str, KnowledgeNode] = {}
+    edges: dict[str, KnowledgeEdge] = {}
+    names: dict[str, str] = {}
+    aliases: dict[str, set[str]] = defaultdict(set)
+    event_nodes_by_quote: dict[str, set[str]] = defaultdict(set)
+    event_node_ids: list[str] = []
+    clue_nodes: list[tuple[str, Any, dict[str, Any], list[GraphQuote]]] = []
+
     full = horizon >= max(c.chapter_number for c in report.chapters)
     visible = sorted(
         (c for c in report.chapters if c.chapter_number <= horizon), key=lambda c: c.chapter_number
@@ -154,13 +183,32 @@ def knowledge_graph(slug: str, horizon: int, report: BookAnalysis) -> KnowledgeG
                 status="confirmed" if refs else "inferred",
             )
 
-    def add(key, kind, title, detail, refs, status, people, chapter, order=0, story_time=""):
+    def add(
+        key,
+        kind,
+        title,
+        detail,
+        refs,
+        status,
+        people,
+        chapter,
+        order=0,
+        story_time="",
+        *,
+        role_override: str = "",
+        clue_category: str = "",
+        reasoning_value: str = "",
+        lifecycle_stage: str = "",
+        resolved_chapter: int | None = None,
+        lifecycle_history: list[dict[str, Any]] | None = None,
+        allow_create_people: bool = True,
+    ):
         if not refs:
             return
         nodes[key] = KnowledgeNode(
             id=key,
             name=title,
-            role=ROLES[kind],
+            role=role_override or ROLES[kind],
             group=kind,
             category=kind,
             description=detail,
@@ -169,10 +217,15 @@ def knowledge_graph(slug: str, horizon: int, report: BookAnalysis) -> KnowledgeG
             quotes=refs,
             order=order,
             story_time=story_time,
+            clue_category=clue_category,
+            reasoning_value=reasoning_value,
+            lifecycle_stage=lifecycle_stage,
+            resolved_chapter=resolved_chapter,
+            lifecycle_history=list(lifecycle_history or []),
         )
         for name in people:
             source = person_id(name)
-            if not source and full and name.strip():
+            if not source and allow_create_people and full and name.strip():
                 source = uid("person", name.strip().casefold())
                 names[name.strip().casefold()] = source
                 nodes[source] = KnowledgeNode(
@@ -186,6 +239,22 @@ def knowledge_graph(slug: str, horizon: int, report: BookAnalysis) -> KnowledgeG
                     status="inferred",
                 )
             link(source, key, "涉及", "involves", status, chapter, refs)
+
+    def ensure_evidence_node(ref: GraphQuote) -> str:
+        quote_id = uid("excerpt", ref.chapter, ref.excerpt)
+        if quote_id not in nodes:
+            add(
+                quote_id,
+                "evidence",
+                f"第{ref.chapter}章 · {ref.excerpt[:18]}",
+                ref.excerpt,
+                [ref],
+                "confirmed",
+                [],
+                ref.chapter,
+                allow_create_people=False,
+            )
+        return quote_id
 
     for ch in visible:
         n = ch.chapter_number
@@ -215,6 +284,7 @@ def knowledge_graph(slug: str, horizon: int, report: BookAnalysis) -> KnowledgeG
                 item.status,
                 mentioned,
                 n,
+                allow_create_people=False,
             )
         for event in ch.events:
             refs = quotes(event.citations, n)
@@ -223,8 +293,9 @@ def knowledge_graph(slug: str, horizon: int, report: BookAnalysis) -> KnowledgeG
             mentioned = [
                 p.name for p in ch.people if p.name and any(p.name in r.excerpt for r in refs)
             ]
+            event_id = uid("event", n, event.summary)
             add(
-                uid("event", n, event.summary),
+                event_id,
                 "event",
                 event.summary[:22],
                 event.summary,
@@ -233,9 +304,70 @@ def knowledge_graph(slug: str, horizon: int, report: BookAnalysis) -> KnowledgeG
                 mentioned,
                 n,
                 story_time=event.story_time,
+                allow_create_people=False,
             )
+            if event_id in nodes:
+                event_node_ids.append(event_id)
+                for ref in refs:
+                    event_nodes_by_quote[uid("excerpt", ref.chapter, ref.excerpt)].add(event_id)
+
+    # Emit chapter-horizon-safe investigative clue nodes separated from raw evidence nodes.
+    for clue in report.clues:
+        projected = project_clue_for_chapter(clue, horizon, full_book=full)
+        if projected is None:
+            continue
+        refs = quotes(clue.citations, horizon)
+        if not refs:
+            continue
+        clue_key = uid("clue", clue.clue_id or clue.title, clue.first_chapter)
+        add(
+            clue_key,
+            "clue",
+            clue.title,
+            clue.summary,
+            refs,
+            projected["status"],
+            clue.related_people,
+            clue.first_chapter,
+            role_override=_CLUE_ROLE_NAMES.get(clue.category, "线索"),
+            clue_category=clue.category,
+            reasoning_value=clue.reasoning_value,
+            lifecycle_stage=projected["lifecycle_stage"],
+            resolved_chapter=projected["resolved_chapter"],
+            lifecycle_history=projected["lifecycle_history"],
+            allow_create_people=False,
+        )
+        if clue_key not in nodes:
+            continue
+        clue_nodes.append((clue_key, clue, projected, refs))
+
+        for ref in refs:
+            quote_id = ensure_evidence_node(ref)
+            link(quote_id, clue_key, "原文依据", "citation", projected["status"], ref.chapter, [ref])
+            for event_id in event_nodes_by_quote.get(quote_id, set()):
+                link(clue_key, event_id, "关联事件", "related_event", projected["status"], ref.chapter, [ref])
+
+        for related_event in clue.related_events:
+            for event_id in event_node_ids:
+                event_node = nodes[event_id]
+                if _text_matches(related_event, event_node.description) or _text_matches(
+                    related_event, event_node.name
+                ):
+                    link(
+                        clue_key,
+                        event_id,
+                        "关联事件",
+                        "related_event",
+                        projected["status"],
+                        max(clue.first_chapter, event_node.first_chapter),
+                        refs,
+                    )
+
     if full:
-        titles = defaultdict(list)
+        titles: dict[str, list[str]] = defaultdict(list)
+        case_node_ids: list[str] = []
+        inference_node_ids: list[str] = []
+
         for i, f in enumerate(report.investigation):
             refs = quotes(f.citations, horizon)
             if not refs or len(refs) != len(f.citations):
@@ -254,23 +386,16 @@ def knowledge_graph(slug: str, horizon: int, report: BookAnalysis) -> KnowledgeG
                 f.order,
                 f.story_time,
             )
+            if key in nodes:
+                if f.kind == "case":
+                    case_node_ids.append(key)
+                elif f.kind in {"deduction", "truth", "trick", "suspect", "payoff"}:
+                    inference_node_ids.append(key)
             for ref in refs:
-                quote_id = uid("excerpt", ref.chapter, ref.excerpt)
-                if quote_id not in nodes:
-                    add(
-                        quote_id,
-                        "evidence",
-                        f"第{ref.chapter}章 · {ref.excerpt[:18]}",
-                        ref.excerpt,
-                        [ref],
-                        "confirmed",
-                        [],
-                        ref.chapter,
-                    )
+                quote_id = ensure_evidence_node(ref)
                 link(quote_id, key, "引证", "citation", f.status, ref.chapter, [ref])
-        roots = [
-            uid("case", i, f.title) for i, f in enumerate(report.investigation) if f.kind == "case"
-        ]
+
+        roots = list(case_node_ids)
         for i, f in enumerate(report.investigation):
             target = uid("case", i, f.title)
             if target not in nodes:
@@ -309,6 +434,114 @@ def knowledge_graph(slug: str, horizon: int, report: BookAnalysis) -> KnowledgeG
                         nodes[target].first_chapter,
                         nodes[src].quotes,
                     )
+
+        # Ensure historical v1/v2 reports without investigation cases still expose case & audited claim nodes for clue linkage.
+        if clue_nodes:
+            if not case_node_ids and report.synthesis.mysteries:
+                fallback_refs = [
+                    ref
+                    for _, _, _, refs in clue_nodes
+                    for ref in refs
+                ][:1]
+                for idx, mystery in enumerate(report.synthesis.mysteries[:12]):
+                    case_key = uid("mystery-case", idx, mystery)
+                    if fallback_refs:
+                        add(
+                            case_key,
+                            "case",
+                            mystery[:40],
+                            mystery,
+                            fallback_refs,
+                            "inferred",
+                            [],
+                            fallback_refs[0].chapter,
+                            allow_create_people=False,
+                        )
+                        if case_key in nodes:
+                            case_node_ids.append(case_key)
+
+            claim_node_ids: list[str] = []
+            for idx, claim in enumerate(report.reconciliation.final_claims):
+                refs = quotes(claim.citations, horizon)
+                if not refs:
+                    continue
+                claim_key = uid("claim", idx, claim.statement)
+                add(
+                    claim_key,
+                    "claim",
+                    claim.statement[:36],
+                    claim.statement,
+                    refs,
+                    claim.status,
+                    [],
+                    min(claim.introduced_chapter, *(r.chapter for r in refs)),
+                    allow_create_people=False,
+                )
+                if claim_key in nodes:
+                    claim_node_ids.append(claim_key)
+                    for ref in refs:
+                        quote_id = ensure_evidence_node(ref)
+                        link(quote_id, claim_key, "引证", "citation", claim.status, ref.chapter, [ref])
+
+            target_inferences = [*inference_node_ids, *claim_node_ids]
+            for clue_key, clue, projected, refs in clue_nodes:
+                clue_quote_ids = {uid("excerpt", r.chapter, r.excerpt) for r in refs}
+                linked_case = False
+                for case_ref in clue.related_cases:
+                    for case_id in case_node_ids:
+                        case_node = nodes[case_id]
+                        if _text_matches(case_ref, case_node.name) or _text_matches(
+                            case_ref, case_node.description
+                        ):
+                            link(
+                                case_id,
+                                clue_key,
+                                _CLUE_ROLE_NAMES.get(clue.category, "线索"),
+                                "case_link",
+                                projected["status"],
+                                max(case_node.first_chapter, clue.first_chapter),
+                                refs,
+                            )
+                            linked_case = True
+                if not linked_case and len(case_node_ids) == 1:
+                    case_id = case_node_ids[0]
+                    link(
+                        case_id,
+                        clue_key,
+                        _CLUE_ROLE_NAMES.get(clue.category, "线索"),
+                        "case_link",
+                        projected["status"],
+                        max(nodes[case_id].first_chapter, clue.first_chapter),
+                        refs,
+                    )
+
+                is_negative = projected["lifecycle_stage"] == "refuted" or clue.category in {
+                    "misdirection",
+                    "contradiction",
+                }
+                edge_kind = "contradicts" if is_negative else "supports"
+                edge_label = "反驳推论" if is_negative else "支撑推论"
+                for inf_id in target_inferences:
+                    inf_node = nodes[inf_id]
+                    matched = any(
+                        _text_matches(claim_ref, inf_node.name)
+                        or _text_matches(claim_ref, inf_node.description)
+                        for claim_ref in clue.related_claims
+                    )
+                    if not matched:
+                        inf_quote_ids = {uid("excerpt", r.chapter, r.excerpt) for r in inf_node.quotes}
+                        matched = bool(clue_quote_ids & inf_quote_ids)
+                    if matched:
+                        link(
+                            clue_key,
+                            inf_id,
+                            edge_label,
+                            edge_kind,
+                            projected["status"],
+                            max(clue.first_chapter, inf_node.first_chapter),
+                            refs,
+                        )
+
     return KnowledgeGraph(
         work_slug=slug,
         through_chapter=horizon,

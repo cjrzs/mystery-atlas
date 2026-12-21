@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import time
+from datetime import UTC, datetime
 from typing import Any
 
+from .clues import CLUE_ENGINE_VERSION, extract_clues_from_report
 from .contracts import (
     AnalysisCheckpoint,
     AnalysisProgress,
@@ -24,7 +27,8 @@ def _resume_stage(
     total_chapters: int,
 ) -> tuple[str, int]:
     if checkpoint.reconciliation is not None:
-        return "persistence", 96
+        # The case reread/audit still runs after reconciliation; do not claim 96% "saving".
+        return "full_book_reconciliation", 92
     if checkpoint.synthesis is not None:
         return "evidence_verification", 78
     if checkpoint.parts or len(checkpoint.chapters) >= total_chapters:
@@ -157,3 +161,60 @@ def run_analysis_job(
             stage_detail=current_detail,
         )
         raise
+
+
+def run_clue_refresh_job(
+    job_id: str,
+    *,
+    settings: AnalyzerSettings | None = None,
+    adapter: ModelAdapter | None = None,
+    repository: SQLAlchemyAnalysisRepository | None = None,
+    model_override: str | None = None,
+) -> dict[str, Any]:
+    """Re-extract investigative clues from a completed job while reusing prior chapter/book analysis."""
+    current_settings = settings or AnalyzerSettings.from_env()
+    repo = repository or SQLAlchemyAnalysisRepository(current_settings.database_url)
+    _, report = repo.load_completed_report(job_id)
+
+    if adapter is None:
+        if not current_settings.is_model_configured:
+            raise ModelConfigurationError("AI analysis provider is not configured")
+        adapter = OpenAICompatibleAdapter(
+            base_url=current_settings.ai_base_url,
+            api_key=current_settings.ai_api_key,
+            job_id=job_id,
+            work_id=report.work_id,
+            edition_id=report.edition_id,
+            timeout_seconds=current_settings.timeout_seconds,
+            content_idle_timeout_seconds=current_settings.content_idle_timeout_seconds,
+        )
+
+    model = model_override or current_settings.reading_model or "deepseek-flash"
+    started = time.monotonic()
+    clues = extract_clues_from_report(
+        report,
+        adapter,
+        model=model,
+        max_concurrency=current_settings.max_concurrency,
+    )
+    elapsed_ms = round((time.monotonic() - started) * 1000)
+    calls = list(getattr(adapter, "records", []))
+    prices = [call.get("estimated_cny") for call in calls]
+    refresh_meta = {
+        "version": CLUE_ENGINE_VERSION,
+        "model": model,
+        "elapsed_ms": elapsed_ms,
+        "calls": calls,
+        "estimated_cny": round(sum(prices), 6) if prices and None not in prices else None,
+        "clues_count": len(clues),
+        "refreshed_at": datetime.now(UTC).isoformat(),
+    }
+    counts = repo.replace_work_clues(job_id, report, clues, refresh_meta=refresh_meta)
+    return {
+        "job_id": job_id,
+        "work_id": report.work_id,
+        "edition_id": report.edition_id,
+        "clues": len(clues),
+        "refresh": refresh_meta,
+        "persistence": counts,
+    }

@@ -299,6 +299,12 @@ class WorkbenchChapterSnapshot(BaseModel):
     summary: str
 
 
+class WorkbenchClueLifecycleStep(BaseModel):
+    stage: str
+    chapter: int = Field(ge=1)
+    note: str = ""
+
+
 class WorkbenchEvidence(BaseModel):
     id: str
     title: str
@@ -307,6 +313,12 @@ class WorkbenchEvidence(BaseModel):
     status: str
     first_chapter: int = Field(ge=1)
     excerpt: str = ""
+    clue_category: str = ""
+    reasoning_value: str = ""
+    lifecycle_stage: str = ""
+    resolved_chapter: int | None = None
+    related_people: list[str] = Field(default_factory=list)
+    lifecycle_history: list[WorkbenchClueLifecycleStep] = Field(default_factory=list)
 
 
 class WorkbenchAnalysisResponse(BaseModel):
@@ -364,6 +376,12 @@ class AnalysisJobResponse(BaseModel):
     job_id: str
     status: str
     stages: list[str]
+
+
+class ClueRefreshResponse(BaseModel):
+    job_id: str
+    work_id: str
+    status: str
 
 
 class AnalysisJobDetailResponse(BaseModel):
