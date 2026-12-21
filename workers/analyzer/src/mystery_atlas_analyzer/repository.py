@@ -371,19 +371,27 @@ class SQLAlchemyAnalysisRepository:
 
     @staticmethod
     def _aggregate_claims(report: BookAnalysis) -> dict[str, ClaimFinding]:
-        claims: list[ClaimFinding] = []
-        for chapter in report.chapters:
-            claims.extend(chapter.claims)
-        claims.extend(
-            report.reconciliation.final_claims
-            or report.synthesis.claims
-        )
+        def key(statement: str) -> str:
+            return " ".join(statement.casefold().split())
+
+        review = report.reconciliation
+        blocked = {key(text) for text in review.unsupported_claims}
+        reviewed = {key(c.statement) for c in [*report.synthesis.claims, *review.final_claims]}
         result: dict[str, ClaimFinding] = {}
-        for claim in claims:
-            key = claim.statement.strip().casefold()
-            current = result.get(key)
-            if current is None or claim.confidence > current.confidence:
-                result[key] = claim
+        for chapter in report.chapters:
+            for claim in chapter.claims:
+                name = key(claim.statement)
+                if name in blocked or name in reviewed or not name:
+                    continue
+                if name not in result or result[name].confidence < claim.confidence:
+                    result[name] = claim.model_copy(update={"status":"uncertain"})
+        for claim in review.final_claims:
+            name = key(claim.statement)
+            if name and name not in blocked:
+                if not any(c.verified for c in claim.citations):
+                    claim = claim.model_copy(update={"status": "uncertain"})
+                if name not in result or result[name].status != "uncertain":
+                    result[name] = claim
         return result
 
     def persist_report(self, job_id: str, report: BookAnalysis) -> dict[str, int]:
@@ -417,6 +425,8 @@ class SQLAlchemyAnalysisRepository:
             ).mappings().one_or_none()
             if job is None:
                 raise LookupError(f"analysis job {job_id} does not exist")
+            if job["work_id"] != report.work_id or job["edition_id"] != report.edition_id:
+                raise ValueError("report belongs to a different book")
             if str(job["track"]) == "full":
                 counts["removed_existing"] = self._clear_existing_analysis(
                     connection,
@@ -483,6 +493,8 @@ class SQLAlchemyAnalysisRepository:
 
             evidence_by_excerpt: dict[tuple[int, str], str] = {}
             for item in report.evidence_index:
+                if not item.citation.verified or item.citation.chapter not in chapter_ids:
+                    continue
                 evidence_id = _stable_id(
                     "evidence",
                     report.work_id,
@@ -585,6 +597,8 @@ class SQLAlchemyAnalysisRepository:
                 )
                 counts["claims" if inserted else "preserved_existing"] += 1
                 for citation in claim.citations:
+                    if not citation.verified:
+                        continue
                     evidence_id = evidence_by_excerpt.get(
                         (citation.chapter, _normal_text(citation.excerpt))
                     )
@@ -602,7 +616,7 @@ class SQLAlchemyAnalysisRepository:
                                 claim_id=claim_id,
                                 evidence_id=evidence_id,
                                 effect="supports",
-                                weight=1.0 if citation.verified else 0.25,
+                                weight=1.0,
                             )
                         )
                         counts["claim_links"] += 1

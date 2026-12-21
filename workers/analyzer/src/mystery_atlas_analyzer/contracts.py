@@ -313,6 +313,7 @@ class ClaimAuditResult(BaseModel):
 
 class ChapterWorkCheckpoint(BaseModel):
     source_fingerprint: str = ""
+    segment_splits: set[str] = Field(default_factory=set)
     segments: dict[str, ChapterAnalysis] = Field(default_factory=dict)
     people_relations_batches: dict[str, ChapterPeopleRelationsResult] = Field(
         default_factory=dict
@@ -326,7 +327,41 @@ class ChapterWorkCheckpoint(BaseModel):
     interpretation_splits: set[str] = Field(default_factory=set)
 
 
+class CaseFact(BaseModel):
+    kind: Literal["case","identity","suspect","clue","misdirection","payoff","event","trick","deduction","truth"]
+    title: str = Field(min_length=1, max_length=80)
+    detail: str = Field(min_length=1, max_length=1200)
+    review_note: str = ""
+    people: list[str] = Field(default_factory=list)
+    premises: list[str] = Field(default_factory=list)
+    story_time: str = ""
+    order: int = Field(default=0, ge=0)
+    citations: list[SourceCitation] = Field(min_length=1, max_length=8)
+    status: Literal["inferred","confirmed","uncertain"] = "inferred"
+
+
+class CaseFile(BaseModel):
+    facts: list[CaseFact] = Field(max_length=60)
+
+
+class ReviewDecision(ClaimAuditDecision):
+    note: str = Field(min_length=1,max_length=400)
+    citations: list[SourceCitation] = Field(default_factory=list,max_length=4)
+
+
+class ReviewResult(BaseModel):
+    decisions: list[ReviewDecision]
+
+
 class AnalysisCheckpoint(BaseModel):
+    case_recheck: ReviewResult | None = None
+    engine_key: str = ""
+    elapsed_ms: int = 0
+    calls: list[dict[str, Any]] = Field(default_factory=list)
+    case_splits: set[str] = Field(default_factory=set)
+    case_batches: dict[str, CaseFile] = Field(default_factory=dict)
+    case_audit: ClaimAuditResult | None = None
+    case_reviews: dict[str, ClaimAuditResult] = Field(default_factory=dict)
     chapters: list[ChapterAnalysis] = Field(default_factory=list)
     chapter_work: dict[str, ChapterWorkCheckpoint] = Field(default_factory=dict)
     parts: list[PartSynthesis] = Field(default_factory=list)
@@ -358,6 +393,8 @@ class BookAnalysis(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     schema_version: str = "1.0"
+    engine: dict[str, Any] = Field(default_factory=dict)
+    investigation: list[CaseFact] = Field(default_factory=list)
     work_id: str
     edition_id: str
     title: str

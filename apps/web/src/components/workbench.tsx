@@ -24,10 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
-import {
-  CharacterGraph,
-  type CharacterGraphHandle,
-} from "@/components/character-graph";
+import type { CharacterGraphHandle } from "@/components/character-graph";
 import { useCommandPalette } from "@/components/layout/command-palette";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -39,6 +36,7 @@ import {
   ClueView,
   TimelineView,
 } from "@/components/workbench/analysis-views";
+import { KnowledgeMap } from "@/components/workbench/knowledge-map";
 import { InspectorPanel } from "@/components/workbench/inspector-panel";
 import { ReaderPanel } from "@/components/workbench/reader-panel";
 import {
@@ -100,8 +98,9 @@ export function Workbench({
   const [readerFocused, setReaderFocused] = useState(false);
   const [readerSettingsOpen, setReaderSettingsOpen] = useState(false);
   const [readerTocOpen, setReaderTocOpen] = useState(false);
-  const [readerPreferences, setReaderPreferences] =
-    useState<ReaderPreferences>(defaultReaderPreferences);
+  const [readerPreferences, setReaderPreferences] = useState<ReaderPreferences>(
+    defaultReaderPreferences,
+  );
   const [readerPreferencesOwner, setReaderPreferencesOwner] = useState("");
   const [readerPanelRatio, setReaderPanelRatio] = useState(
     DEFAULT_READER_PANEL_RATIO,
@@ -122,14 +121,23 @@ export function Workbench({
     { role: "user" | "assistant"; text: string }[]
   >([]);
   const [readerBook, setReaderBook] = useState<ReaderBook | null>(null);
-  const [readerChapter, setReaderChapter] = useState<ReaderChapter | null>(null);
+  const [readerChapter, setReaderChapter] = useState<ReaderChapter | null>(
+    null,
+  );
   const [readerState, setReaderState] = useState<LoadState>("loading");
   const [readerError, setReaderError] = useState("");
   const [readerChapterNumber, setReaderChapterNumber] = useState(1);
   const [libraryRecordId, setLibraryRecordId] = useState<string | null>(
     libraryItemId ?? null,
   );
-  const [analysis, setAnalysis] = useState<WorkbenchAnalysis | null>(null);
+  const [loadedAnalysis, setAnalysis] = useState<WorkbenchAnalysis | null>(
+    null,
+  );
+  const analysis =
+    loadedAnalysis?.through_chapter === chapter &&
+    loadedAnalysis.work_id === readerBook?.work_id
+      ? loadedAnalysis
+      : null;
   const [analysisState, setAnalysisState] = useState<LoadState>("loading");
   const [analysisError, setAnalysisError] = useState("");
   const [analysisRefresh, setAnalysisRefresh] = useState(0);
@@ -204,7 +212,12 @@ export function Workbench({
       }).catch(() => undefined);
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [currentPreferencesOwner, readerPreferences, readerPreferencesOwner, user]);
+  }, [
+    currentPreferencesOwner,
+    readerPreferences,
+    readerPreferencesOwner,
+    user,
+  ]);
 
   // 阅读器分栏比例恢复与记忆
   useEffect(() => {
@@ -369,8 +382,13 @@ export function Workbench({
           `${basePath}/analysis?through_chapter=${chapter}`,
         );
         if (!active) return;
-        if (analysisWorkId.current !== payload.work_id) {
-          analysisWorkId.current = payload.work_id;
+        const graphKey = [
+          payload.work_id,
+          payload.through_chapter,
+          payload.status,
+        ].join("/");
+        if (analysisWorkId.current !== graphKey) {
+          analysisWorkId.current = graphKey;
           setVisibleKinds(
             new Set(payload.graph.edges.map((item) => item.kind)),
           );
@@ -382,7 +400,16 @@ export function Workbench({
               ? payload.graph.nodes.some((item) => item.id === current.id)
               : payload.graph.edges.some((item) => item.id === current?.id);
           if (current && stillExists) return current;
-          const firstNode = payload.graph.nodes[0];
+          const degrees = new Map<string, number>();
+          for (const edge of payload.graph.edges) {
+            for (const id of [edge.source, edge.target])
+              degrees.set(id, (degrees.get(id) ?? 0) + 1);
+          }
+          const firstNode =
+            payload.graph.nodes.find((n) => n.category === "case") ??
+            [...payload.graph.nodes].sort(
+              (a, b) => (degrees.get(b.id) ?? 0) - (degrees.get(a.id) ?? 0),
+            )[0];
           return firstNode ? { type: "node", id: firstNode.id } : null;
         });
         setAnalysis(payload);
@@ -465,8 +492,7 @@ export function Workbench({
         id: `ch-${ch.number}`,
         group: "chapter" as const,
         title: `第 ${ch.number} 章 · ${ch.title || `第 ${ch.number} 章`}`,
-        subtitle:
-          ch.structural_path.slice(0, -1).join(" › ") || "跳转本章正文",
+        subtitle: ch.structural_path.slice(0, -1).join(" › ") || "跳转本章正文",
         onSelect: () => {
           moveReader(ch.number);
           setReaderOpen(true);
@@ -557,6 +583,8 @@ export function Workbench({
 
   const handleGraphSelect = useCallback((nextSelection: Selection) => {
     setSelection(nextSelection);
+    if (window.matchMedia("(max-width: 767px)").matches)
+      setMobilePane("inspector");
     setInspectorOpen(true);
     setInspectorTab("details");
     setTabletInspectorOpen(true);
@@ -595,6 +623,7 @@ export function Workbench({
   const confirmSpoilerPrompt = () => {
     if (!spoilerPrompt) return;
     if (spoilerPrompt.kind === "truth") {
+      setSelection(null);
       setTruthMode(true);
       setChapter(readerMaxChapter);
       toast.push("已进入全书真相模式", "info");
@@ -633,9 +662,12 @@ export function Workbench({
     if (!analysis?.job_id || !analysis.can_manage_retry) return;
     setRetryingAnalysis(true);
     try {
-      await apiRequest(`/analysis-jobs/${analysis.job_id}/retry`, {
-        method: "POST",
-      });
+      await apiRequest(
+        `/analysis-jobs/${analysis.job_id}/${analysis.can_reanalyze ? "reanalyze" : "retry"}`,
+        {
+          method: "POST",
+        },
+      );
       setAnalysisRefresh((current) => current + 1);
       toast.push("已重新启动结构化分析任务", "success");
     } catch (caught) {
@@ -747,7 +779,8 @@ export function Workbench({
             onPointerCancel={finishReaderResize}
             onPointerDown={beginReaderResize}
             onPointerMove={(event) => {
-              if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+              if (!event.currentTarget.hasPointerCapture(event.pointerId))
+                return;
               updateReaderPanelRatio(event.clientX);
             }}
             onPointerUp={finishReaderResize}
@@ -786,7 +819,7 @@ export function Workbench({
               >
                 {(
                   [
-                    ["graph", "人物图谱", Users],
+                    ["graph", "知识图谱", Users],
                     ["timeline", "时间线", Clock3],
                     ["chapters", "章节线", ListTree],
                     ["clues", "线索板", GitBranch],
@@ -815,8 +848,8 @@ export function Workbench({
                 <button
                   type="button"
                   onClick={() => graphHandleRef.current?.focusSelected()}
-                  title="聚焦当前人物"
-                  aria-label="聚焦当前人物"
+                  title="聚焦当前节点"
+                  aria-label="聚焦当前节点"
                   className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-paper-muted hover:text-teal-archive cursor-pointer"
                 >
                   <Focus size={15} />
@@ -865,65 +898,67 @@ export function Workbench({
               </div>
             ) : mainView === "graph" ? (
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                {/* 图谱筛选与图例条 */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface/75 px-3.5 py-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-ink-subtle">
-                      <Filter size={12} />
-                      <span>关系筛选</span>
-                    </span>
-                    {relationKindGroups.map(({ category, kinds }) => {
-                      const active = kinds.every((kind) => visibleKinds.has(kind));
-                      return (
-                        <button
-                          key={category}
-                          type="button"
-                          onClick={() => toggleRelationKinds(kinds)}
-                          className={cn(
-                            "rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer",
-                            active
-                              ? "border-teal-archive/40 bg-teal-soft text-teal-archive"
-                              : "border-line bg-surface text-ink-subtle hover:text-ink",
-                          )}
-                        >
-                          {relationKindName(category)}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="hidden sm:flex items-center gap-3 text-[11px] text-ink-muted">
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="h-0.5 w-4 bg-ink-muted" />
-                      <span>已确认</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="h-0 w-4 border-t-2 border-dashed border-ink-muted" />
-                      <span>推测</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="h-0 w-4 border-t-2 border-dotted border-crimson" />
-                      <span>存疑</span>
-                    </span>
-                  </div>
-                </div>
-
                 {analysis && analysis.graph.nodes.length > 0 ? (
-                  <CharacterGraph
-                    ref={graphHandleRef}
-                    nodes={analysis.graph.nodes}
-                    edges={analysis.graph.edges}
-                    chapter={chapter}
+                  <KnowledgeMap
+                    graph={analysis.graph}
+                    controls={graphHandleRef}
+                    key={analysis.through_chapter + "-" + (selection?.id ?? "")}
+                    selected={selection}
                     visibleKinds={visibleKinds}
-                    selectedId={selection?.id ?? null}
-                    onSelect={handleGraphSelect}
-                    onClearSelection={() => setSelection(null)}
+                    onSelect={(next) =>
+                      next ? handleGraphSelect(next) : setSelection(null)
+                    }
+                    filters={
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface/75 px-3.5 py-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-ink-subtle">
+                            <Filter size={12} />
+                            <span>关系筛选</span>
+                          </span>
+                          {relationKindGroups.map(({ category, kinds }) => {
+                            const active = kinds.every((kind) =>
+                              visibleKinds.has(kind),
+                            );
+                            return (
+                              <button
+                                key={category}
+                                type="button"
+                                onClick={() => toggleRelationKinds(kinds)}
+                                className={cn(
+                                  "rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer",
+                                  active
+                                    ? "border-teal-archive/40 bg-teal-soft text-teal-archive"
+                                    : "border-line bg-surface text-ink-subtle hover:text-ink",
+                                )}
+                              >
+                                {relationKindName(category)}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="hidden sm:flex items-center gap-3 text-[11px] text-ink-muted">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="h-0.5 w-4 bg-ink-muted" />
+                            <span>已确认</span>
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="h-0 w-4 border-t-2 border-dashed border-ink-muted" />
+                            <span>推测</span>
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="h-0 w-4 border-t-2 border-dotted border-crimson" />
+                            <span>存疑</span>
+                          </span>
+                        </div>
+                      </div>
+                    }
                   />
                 ) : (
                   <div className="flex flex-1 items-center justify-center p-6">
                     <EmptyState
                       icon={<Users size={20} />}
-                      title="暂无人物关系图谱"
+                      title="暂无知识图谱"
                       description={analysisEmptyDetail(analysis)}
                     />
                   </div>
@@ -932,6 +967,11 @@ export function Workbench({
             ) : mainView === "timeline" ? (
               <TimelineView
                 items={analysis?.timeline ?? []}
+                events={
+                  analysis?.graph.nodes.filter(
+                    (n) => n.category === "event" && n.order > 0,
+                  ) ?? []
+                }
                 detail={analysisEmptyDetail(analysis)}
                 onJumpChapter={jumpToChapterAndRead}
               />
@@ -1078,7 +1118,9 @@ export function Workbench({
         <div className="px-5 py-4">
           <div className="flex items-start gap-2.5 rounded-xl border border-crimson/25 bg-crimson-soft/65 p-3 text-xs text-crimson">
             <ShieldAlert size={16} className="mt-0.5 shrink-0" />
-            <span>你可以随时点击顶部“退出真相”或拖回进度滑块，恢复按当前阅读章节显示。</span>
+            <span>
+              你可以随时点击顶部“退出真相”或拖回进度滑块，恢复按当前阅读章节显示。
+            </span>
           </div>
           <div className="mt-5 flex items-center justify-end gap-2">
             <Button
@@ -1088,11 +1130,7 @@ export function Workbench({
             >
               取消
             </Button>
-            <Button
-              variant="danger"
-              size="sm"
-              onClick={confirmSpoilerPrompt}
-            >
+            <Button variant="danger" size="sm" onClick={confirmSpoilerPrompt}>
               确认查看
             </Button>
           </div>

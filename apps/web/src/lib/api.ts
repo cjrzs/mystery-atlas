@@ -165,6 +165,12 @@ export type ReaderPreferences = {
 };
 
 export type GraphNode = {
+  category: string;
+  status: string;
+  quotes: { chapter: number; excerpt: string; page?: number | null }[];
+  aliases: string[];
+  order: number;
+  story_time: string;
   id: string;
   name: string;
   role: string;
@@ -185,6 +191,8 @@ export type GraphEdge = {
 };
 
 export type WorkbenchAnalysis = {
+  engine: { version?: string; reading_model?: string; truth_model?: string; estimated_cny?: number | null; elapsed_ms?: number };
+  can_reanalyze: boolean;
   work_id: string;
   work_slug: string;
   job_id: string | null;

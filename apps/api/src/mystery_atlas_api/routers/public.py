@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..analysis_views import workbench_analysis
+from ..analysis_views import graph_for_work, workbench_analysis
 from ..database import get_session
 from ..models import (
     BookImport,
@@ -10,14 +10,11 @@ from ..models import (
     Edition,
     Evidence,
     Person,
-    PersonRelation,
     User,
     Work,
 )
 from ..reader_views import reader_chapter, reader_response
 from ..schemas import (
-    GraphEdge,
-    GraphNode,
     GraphSnapshot,
     ReaderChapter,
     ReaderResponse,
@@ -172,70 +169,7 @@ def get_graph(
     through_chapter: int = Query(default=1, ge=1, le=999),
     session: Session = Depends(get_session),
 ) -> GraphSnapshot:
-    exists = session.scalar(
-        select(Work.id).where(Work.slug == slug, Work.visibility == "public")
-    )
-    if exists is not None:
-        people = list(
-            session.scalars(
-                select(Person).where(
-                    Person.work_id == exists,
-                    Person.first_chapter <= through_chapter,
-                )
-            )
-        )
-        person_ids = {person.id for person in people}
-        relations = list(
-            session.scalars(
-                select(PersonRelation).where(
-                    PersonRelation.work_id == exists,
-                    PersonRelation.first_chapter <= through_chapter,
-                    PersonRelation.source_person_id.in_(person_ids),
-                    PersonRelation.target_person_id.in_(person_ids),
-                )
-            )
-        ) if person_ids else []
-        evidence_ids = {
-            relation.evidence_id for relation in relations if relation.evidence_id
-        }
-        evidence_by_id = {
-            item.id: item
-            for item in session.scalars(
-                select(Evidence).where(Evidence.id.in_(evidence_ids))
-            )
-        } if evidence_ids else {}
-        return GraphSnapshot(
-            work_slug=slug,
-            through_chapter=through_chapter,
-            nodes=[
-                GraphNode(
-                    id=person.id,
-                    name=person.canonical_name,
-                    role=person.role,
-                    group=person.identity_status,
-                    first_chapter=person.first_chapter,
-                    description=person.description,
-                )
-                for person in people
-            ],
-            edges=[
-                GraphEdge(
-                    id=relation.id,
-                    source=relation.source_person_id,
-                    target=relation.target_person_id,
-                    label=relation.label,
-                    kind=relation.kind,
-                    status=relation.status
-                    if relation.status in {"confirmed", "inferred", "disputed"}
-                    else "inferred",
-                    first_chapter=relation.first_chapter,
-                    evidence=(
-                        evidence_by_id[relation.evidence_id].citation.get("excerpt", "")
-                        if relation.evidence_id in evidence_by_id
-                        else ""
-                    ),
-                )
-                for relation in relations
-            ],
-        )
-    raise HTTPException(status_code=404, detail="作品不存在")
+    work = session.scalar(select(Work).where(Work.slug == slug, Work.visibility == "public"))
+    if work is None:
+        raise HTTPException(status_code=404, detail="作品不存在")
+    return graph_for_work(work, through_chapter, session)

@@ -20,6 +20,10 @@
 - `compose.yaml`：Web、API、分析 Worker、PostgreSQL、Redis 和 MinIO 的默认容器部署入口。
 - `infra/docker`：API 与 Web 的镜像构建文件。
 
+## AI 分析和知识图谱
+
+[引擎 2.0 使用与实测](docs/analysis-v2.md) · [模型配置及任务恢复](docs/analysis-pipeline.md)
+
 ## 本地启动
 
 本地开发默认使用 SQLite，不要求先安装 Docker：

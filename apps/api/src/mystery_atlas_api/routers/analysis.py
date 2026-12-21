@@ -1,5 +1,5 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from ..analysis_dispatch import schedule_analysis
@@ -84,11 +84,7 @@ def retry_analysis(
             session.refresh(job)
             return job
 
-    resume = (
-        not structure_changed
-        and not reparse
-        and can_retry_from_checkpoint(job)
-    )
+    resume = not structure_changed and not reparse and can_retry_from_checkpoint(job)
     if not resume:
         job.result_summary = {}
     schedule_analysis(
@@ -182,6 +178,63 @@ def restart_failed_analysis(
         get_settings(),
         resume=False,
     )
+    session.commit()
+    session.refresh(job)
+    return job
+
+
+@router.post("/{job_id}/reanalyze", response_model=AnalysisJobDetailResponse, status_code=202)
+def reanalyze_completed(
+    job_id: str,
+    background_tasks: BackgroundTasks,
+    user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+) -> AnalysisJob:
+    previous = session.get(AnalysisJob, job_id)
+    if previous is None:
+        raise HTTPException(404, "分析任务不存在")
+    work = session.get(Work, previous.work_id)
+    edition = session.get(Edition, previous.edition_id)
+    if work is None or edition is None or edition.work_id != work.id:
+        raise HTTPException(404, "作品或版本不存在")
+    if not can_manage_analysis(user, work, edition):
+        raise HTTPException(403, "无权重新分析")
+    # Serialize requests per work on both SQLite and PostgreSQL.
+    session.execute(update(Work).where(Work.id == work.id).values(updated_at=Work.updated_at))
+    latest = session.scalar(
+        select(AnalysisJob.id)
+        .where(AnalysisJob.work_id == work.id)
+        .order_by(AnalysisJob.created_at.desc())
+        .limit(1)
+    )
+    active = session.scalar(
+        select(AnalysisJob.id)
+        .where(
+            AnalysisJob.work_id == work.id,
+            AnalysisJob.status.in_(["queued", "running", "waiting_configuration"]),
+        )
+        .limit(1)
+    )
+    if active or latest != job_id or previous.status != "completed":
+        raise HTTPException(409, "已有新任务或分析尚未完成，请刷新")
+    source = session.scalar(
+        select(BookImport)
+        .where(BookImport.edition_id == edition.id)
+        .order_by(BookImport.created_at.desc())
+    )
+    if not source or not source.chapters or source.structure_requires_review:
+        raise HTTPException(422, "请先确认原书及章节结构")
+    job = AnalysisJob(
+        work_id=work.id,
+        edition_id=edition.id,
+        track="full",
+        structure_version=source.structure_version,
+        stage="source_validation",
+        result_summary={},
+    )
+    session.add(job)
+    session.flush()
+    schedule_analysis(job, background_tasks, get_settings())
     session.commit()
     session.refresh(job)
     return job

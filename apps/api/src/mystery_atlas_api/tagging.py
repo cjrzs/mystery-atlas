@@ -4,6 +4,8 @@ import re
 from typing import Any
 from urllib.request import Request, urlopen
 
+from mystery_atlas_analyzer.deepseek import options
+
 from .config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
@@ -52,11 +54,7 @@ def suggest_book_tags(
                 {"role": "system", "content": "只输出符合要求的 JSON 对象。"},
                 {"role": "user", "content": prompt},
             ],
-            **(
-                {"reasoning_effort": "low"}
-                if current_settings.ai_reading_model == "kimi-k3"
-                else {"temperature": 0.2}
-            ),
+            **options(current_settings.ai_reading_model, "tags", 0.2),
             "response_format": {"type": "json_object"},
         },
         ensure_ascii=False,

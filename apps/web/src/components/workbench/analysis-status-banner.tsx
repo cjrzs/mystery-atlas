@@ -1,7 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { AlertCircle, CheckCircle2, LoaderCircle, RotateCw } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  LoaderCircle,
+  RotateCw,
+} from "lucide-react";
 import type { WorkbenchAnalysis } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import {
@@ -22,7 +27,10 @@ export function AnalysisStatusBanner({
   retrying: boolean;
   onRetry: () => void;
 }) {
-  const progress = Math.max(0, Math.min(100, Math.round(analysis?.progress ?? 0)));
+  const progress = Math.max(
+    0,
+    Math.min(100, Math.round(analysis?.progress ?? 0)),
+  );
   const statusText =
     state === "loading"
       ? "正在读取分析状态…"
@@ -56,7 +64,10 @@ export function AnalysisStatusBanner({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           {isRunning ? (
-            <LoaderCircle size={14} className="shrink-0 animate-spin text-amber-archive" />
+            <LoaderCircle
+              size={14}
+              className="shrink-0 animate-spin text-amber-archive"
+            />
           ) : isFailed ? (
             <AlertCircle size={14} className="shrink-0 text-crimson" />
           ) : isCompleted ? (
@@ -70,6 +81,35 @@ export function AnalysisStatusBanner({
         </div>
 
         <div className="flex items-center gap-2">
+          {isCompleted && analysis?.engine?.version && (
+            <span
+              className="text-[11px] text-ink-muted"
+              title={analysis.engine.reading_model}
+            >
+              AI {analysis.engine.version}
+              {analysis.engine.elapsed_ms != null &&
+                ` · ${Math.round(analysis.engine.elapsed_ms / 1000)} 秒`}
+              {analysis.engine.estimated_cny != null &&
+                ` · 约 ¥${analysis.engine.estimated_cny.toFixed(2)}`}
+            </span>
+          )}
+          {analysis?.can_reanalyze && (
+            <button
+              type="button"
+              disabled={retrying}
+              className="cursor-pointer rounded-md border border-teal-archive/30 px-2 py-1 text-teal-archive hover:bg-teal-soft"
+              onClick={() => {
+                if (
+                  window.confirm(
+                    "使用当前模型从头分析整本书？这会产生模型费用。新报告成功保存后将替换当前档案。",
+                  )
+                )
+                  onRetry();
+              }}
+            >
+              {retrying ? "提交中…" : "重新分析"}
+            </button>
+          )}
           {analysis?.status === "waiting_structure_review" &&
             analysis.can_manage_retry && (
               <Link
@@ -89,7 +129,10 @@ export function AnalysisStatusBanner({
                 onClick={onRetry}
                 className="inline-flex items-center gap-1 rounded-md border border-crimson/35 bg-surface px-2.5 py-1 text-[11px] font-semibold text-crimson hover:bg-crimson hover:text-white disabled:opacity-50 cursor-pointer"
               >
-                <RotateCw size={12} className={retrying ? "animate-spin" : ""} />
+                <RotateCw
+                  size={12}
+                  className={retrying ? "animate-spin" : ""}
+                />
                 <span>{retrying ? "正在重新分析…" : "重新分析"}</span>
               </button>
             )}

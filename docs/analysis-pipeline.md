@@ -1,6 +1,6 @@
 # 整书 AI 分析流水线
 
-本文档对应当前可执行实现，不是产品设想。
+任务入口、配置和恢复机制见下文。[分析引擎 2.0 实测记录](analysis-v2.md) 介绍案件复核、知识图谱和三篇小说的验证结果。
 
 ## 代码入口
 
@@ -28,7 +28,8 @@ result = run_analysis_job(job_id)
 4. `book_synthesis`：先按连续章节生成部分综合，并保存逐批检查点。
 5. `evidence_verification`：在全书结论形成前，把章节与部分综合中的每条引文重新定位到原文；记录字符区间，PDF 同时记录页码。无法定位的引文不会进入全书事实层。
 6. `full_book_reconciliation`：基于已验证证据分批合并观点；时间线由程序确定性合并；编辑型 AI 只生成结构、主题、人物弧线、谜题、矛盾和伏笔；最后对观点执行一次分批证据审计。
-7. `persistence`：保存完整报告和结构化人物、关系、证据、观点、章节快照。
+7. DeepSeek 2.0 流程在全书复核阶段重新阅读原文，生成案件图谱，核实引用并独立审查。存在争议的条目会扩大原文范围再核查。
+8. `persistence`：保存完整报告和结构化人物、关系、证据、观点、章节快照。
 
 ## 正文与章节边界
 
@@ -81,10 +82,10 @@ GET /api/v1/imports/{import_id}/analysis
 
 ```dotenv
 MYSTERY_ATLAS_AI_PROVIDER=openai-compatible
-MYSTERY_ATLAS_AI_BASE_URL=https://provider.example/v1
+MYSTERY_ATLAS_AI_BASE_URL=https://api.deepseek.com
 MYSTERY_ATLAS_AI_API_KEY=...
-MYSTERY_ATLAS_AI_READING_MODEL=...
-MYSTERY_ATLAS_AI_TRUTH_MODEL=...
+MYSTERY_ATLAS_AI_READING_MODEL=deepseek-flash
+MYSTERY_ATLAS_AI_TRUTH_MODEL=deepseek-flash
 MYSTERY_ATLAS_AI_TIMEOUT_SECONDS=90
 MYSTERY_ATLAS_AI_CONTENT_IDLE_TIMEOUT_SECONDS=180
 MYSTERY_ATLAS_AI_MAX_CHUNK_CHARS=12000
@@ -96,10 +97,9 @@ MYSTERY_ATLAS_AI_SYNTHESIS_BATCH_CHARS=40000
 
 `AI_TRUTH_MODEL` 为空时，全书复核沿用 reading model。
 
-DeepSeek V4 Pro 用于批量结构化 JSON 时显式关闭 thinking mode。整书分析请求不发送
-`max_tokens`，由模型服务根据任务自行决定输出容量。观点任务只提交对应的已验证证据
-ID 与去重证据，避免把整个证据库重复发送给模型。若服务端仍以 `length` 截断，
-流水线会拆分当前批次，而不是重复发送同一个大请求。
+元数据、标签和分段提取关闭 DeepSeek 思考模式。多段章节合并使用 low，分部综合、观点合并、全书编辑、原文回读及复核使用 high。Flash 请求的输出上限为 49,152 tokens。思考流刷新空闲计时器，最终 JSON 只解析正文。系统记录耗时和用量，丢弃思考内容。
+
+分段提取遇到截断、持续空闲或格式修复失败时，按中点和重叠范围拆分。长度小于或等于 2,000 字符的分段遇到同类问题会停止并保留检查点。模型配置、原文或分析版本不一致时，从头开始，避免混用不同结果。
 
 Moonshot 的中国站与国际站 Key 不互通：中国站 Key 使用
 `https://api.moonshot.cn/v1`，国际站 Key 使用

@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.request import Request, urlopen
 
+from mystery_atlas_analyzer.deepseek import options
+
 from .config import Settings, get_settings
 from .parsers import ParsedBook
 from .tagging import normalize_book_tags
@@ -80,10 +82,7 @@ def ai_request_payload(
         ],
         "response_format": {"type": "json_object"},
     }
-    if settings.ai_reading_model == "kimi-k3":
-        body["reasoning_effort"] = "low"
-    else:
-        body["temperature"] = 0.1
+    body.update(options(settings.ai_reading_model, "metadata", 0.1))
     return json.dumps(body, ensure_ascii=False).encode()
 
 
