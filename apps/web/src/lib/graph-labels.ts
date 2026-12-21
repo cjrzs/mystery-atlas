@@ -14,10 +14,6 @@ export type RelationCategory =
   | "financial"
   | "medical"
   | "legal"
-  | "case_link"
-  | "citation"
-  | "premise"
-  | "involves"
   | "unknown";
 
 export const relationCategoryOrder: RelationCategory[] = [
@@ -36,10 +32,6 @@ export const relationCategoryOrder: RelationCategory[] = [
   "financial",
   "medical",
   "legal",
-  "case_link",
-  "citation",
-  "premise",
-  "involves",
   "unknown",
 ];
 
@@ -59,10 +51,6 @@ const relationCategoryNames: Record<RelationCategory, string> = {
   financial: "财务",
   medical: "医患",
   legal: "法律",
-  case_link: "案情",
-  citation: "引证",
-  premise: "推理依据",
-  involves: "涉及人物",
   unknown: "其他关系",
 };
 
@@ -181,10 +169,6 @@ const relationCategoryAliases: Record<string, RelationCategory> = {
 
   legal: "legal",
 
-  case_link: "case_link",
-  citation: "citation",
-  premise: "premise",
-  involves: "involves",
   unknown: "unknown",
 };
 

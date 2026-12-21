@@ -1,13 +1,6 @@
 "use client";
 
-import { useState } from "react";
-import {
-  ArrowUpRight,
-  BookOpen,
-  Clock3,
-  GitBranch,
-  ListTree,
-} from "lucide-react";
+import { ArrowUpRight, BookOpen, Clock3, GitBranch, ListTree } from "lucide-react";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import type { ReaderBook, WorkbenchAnalysis } from "@/lib/api";
@@ -21,29 +14,14 @@ function evidenceStatusTone(status: string): BadgeTone {
 }
 
 export function TimelineView({
-  items: narrative,
-  events,
+  items,
   detail,
   onJumpChapter,
 }: {
   items: WorkbenchAnalysis["timeline"];
-  events: WorkbenchAnalysis["graph"]["nodes"];
   detail: string;
   onJumpChapter: (chapter: number) => void;
 }) {
-  const [chronological, setChronological] = useState(false);
-  const items =
-    chronological && events.length
-      ? [...events]
-          .sort((a, b) => a.order - b.order)
-          .map((n) => ({
-            chapter: n.first_chapter,
-            sequence: n.order,
-            summary: n.description,
-            story_time: n.story_time,
-            narrative_time: "第 " + n.first_chapter + " 章",
-          }))
-      : narrative;
   return (
     <div className="flex-1 overflow-y-auto p-4 sm:p-6">
       <div className="mb-5">
@@ -51,17 +29,8 @@ export function TimelineView({
           Dual Timeline
         </span>
         <h2 className="mt-1 font-serif text-xl font-bold text-ink">
-          {chronological && events.length ? "案发顺序" : "叙事顺序"}
+          双时间轴：案情发生与叙事揭示
         </h2>
-        {events.length > 0 && (
-          <button
-            type="button"
-            className="cursor-pointer text-xs text-teal-archive underline underline-offset-4"
-            onClick={() => setChronological(!chronological)}
-          >
-            切换至{chronological ? "叙事顺序" : "案发顺序"}
-          </button>
-        )}
       </div>
 
       {items.length > 0 ? (

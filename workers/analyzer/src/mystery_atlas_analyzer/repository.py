@@ -19,6 +19,7 @@ from .contracts import (
     RelationFinding,
     SourceChapter,
 )
+from .knowledge import knowledge_graph
 
 
 @dataclass(frozen=True)
@@ -694,6 +695,13 @@ class SQLAlchemyAnalysisRepository:
             )
             result_payload = report.model_dump(mode="json")
             result_payload["persistence"] = counts
+            if report.chapters:
+                graph = knowledge_graph(
+                    str(current_work["slug"]),
+                    max(ch.chapter_number for ch in report.chapters),
+                    report,
+                )
+                result_payload["knowledge_graph"] = graph.model_dump(mode="json")
             connection.execute(
                 update(jobs)
                 .where(jobs.c.id == job_id)

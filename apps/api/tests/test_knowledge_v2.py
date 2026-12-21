@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from mystery_atlas_api.analysis_views import workbench_analysis
 from mystery_atlas_api.database import Base
+from mystery_atlas_api.knowledge import graph_data
 from mystery_atlas_api.models import AnalysisJob, BookImport, Chapter, Claim, Edition, User, Work
 from mystery_atlas_api.routers.analysis import reanalyze_completed
 
@@ -138,8 +139,24 @@ def test_audited_database_graph_and_reanalysis(tmp_path, verdict, copy):
         )
         final = workbench_analysis(work, 2, s, user=owner)
         assert final.can_reanalyze
-        assert any(e.kind == "premise" for e in final.graph.edges)
-        assert "隐藏身份" in final.graph.model_dump_json()
+        assert [node.name for node in final.graph.nodes] == ["甲"]
+        assert not final.graph.edges
+        assert set(final.graph.nodes[0].model_dump()) == {
+            "id",
+            "name",
+            "role",
+            "group",
+            "first_chapter",
+            "description",
+        }
+        stored = s.get(AnalysisJob, "j").result_summary["knowledge_graph"]
+        assert graph_data(work, 2, s).model_dump(mode="json") == stored
+        assert any(e.kind == "premise" for e in graph_data(work, 2, s).edges)
+        assert "隐藏身份" in graph_data(work, 2, s).model_dump_json()
+        early = graph_data(work, 1, s)
+        assert "隐藏身份" not in early.model_dump_json() and "秘密" not in early.model_dump_json()
+        assert all(item.category == "person" for item in early.nodes)
+        assert "秘密" not in final.graph.model_dump_json()
         with pytest.raises(HTTPException) as denied:
             reanalyze_completed("j", BackgroundTasks(), outsider, s)
         assert denied.value.status_code == 403

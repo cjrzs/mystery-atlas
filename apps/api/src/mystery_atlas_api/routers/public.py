@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from ..analysis_views import graph_for_work, workbench_analysis
 from ..database import get_session
+from ..knowledge import KnowledgeGraph, graph_data
 from ..models import (
     BookImport,
     CaseRecord,
@@ -173,3 +174,15 @@ def get_graph(
     if work is None:
         raise HTTPException(status_code=404, detail="作品不存在")
     return graph_for_work(work, through_chapter, session)
+
+
+@router.get("/{slug}/knowledge-graph", response_model=KnowledgeGraph)
+def get_knowledge_graph(
+    slug: str,
+    through_chapter: int = Query(default=1, ge=1, le=999),
+    session: Session = Depends(get_session),
+) -> KnowledgeGraph:
+    work = session.scalar(select(Work).where(Work.slug == slug, Work.visibility == "public"))
+    if work is None:
+        raise HTTPException(status_code=404, detail="作品不存在")
+    return graph_data(work, through_chapter, session)

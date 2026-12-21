@@ -7,6 +7,7 @@ from ..analysis_retry import can_manage_analysis, can_retry_from_checkpoint
 from ..analysis_views import workbench_analysis
 from ..config import get_settings
 from ..database import get_session
+from ..knowledge import KnowledgeGraph, graph_data
 from ..models import AnalysisJob, BookImport, Edition, PrivateLibraryBook, User, Work
 from ..reader_views import reader_chapter, reader_response
 from ..schemas import (
@@ -246,3 +247,19 @@ def delete_library_record(
         raise HTTPException(status_code=404, detail="私人档案不存在")
     session.delete(item)
     session.commit()
+
+
+@router.get("/{item_id}/knowledge-graph", response_model=KnowledgeGraph)
+def get_private_knowledge_graph(
+    item_id: str,
+    through_chapter: int = Query(default=1, ge=1, le=999),
+    user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+) -> KnowledgeGraph:
+    item = session.get(PrivateLibraryBook, item_id)
+    if item is None or item.user_id != user.id:
+        raise HTTPException(status_code=404, detail="私人档案不存在")
+    work = session.get(Work, item.work_id) if item.work_id else None
+    if work is None:
+        raise HTTPException(status_code=404, detail="作品不存在")
+    return graph_data(work, through_chapter, session)

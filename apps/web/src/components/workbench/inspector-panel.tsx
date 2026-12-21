@@ -267,8 +267,7 @@ export function InspectorPanel({
           <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">
             {messages.length === 0 && (
               <div className="rounded-xl border border-line bg-paper/75 p-3 text-xs leading-relaxed text-ink-muted">
-                你可以随时询问截至第{" "}
-                <strong className="text-ink">{chapter}</strong>{" "}
+                你可以随时询问截至第 <strong className="text-ink">{chapter}</strong>{" "}
                 章的人物关系、疑点或线索；回答仅基于本书当前已生成的结构化证据。
               </div>
             )}
@@ -321,9 +320,7 @@ export function InspectorPanel({
             <Sparkles size={14} />
             <span>询问本书助手</span>
           </span>
-          <span className="font-mono text-[10px] text-ink-subtle">
-            第 {chapter} 章内
-          </span>
+          <span className="font-mono text-[10px] text-ink-subtle">第 {chapter} 章内</span>
         </button>
       )}
     </aside>
@@ -368,18 +365,14 @@ function CharacterDetails({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge tone={groupBadgeTone(character.group)}>
-              {labelOf(
-                CHARACTER_GROUP_LABELS,
-                character.group,
-                character.role || "人物",
-              )}
+              {labelOf(CHARACTER_GROUP_LABELS, character.group, character.role || "人物")}
             </Badge>
             <button
               type="button"
               onClick={() => onJumpChapter(character.first_chapter)}
               className="text-[11px] font-mono text-ink-subtle hover:text-teal-archive cursor-pointer"
             >
-              引自第 {character.first_chapter} 章
+              首次出场：第 {character.first_chapter} 章
             </button>
           </div>
           <h2 className="mt-1 font-serif text-lg font-bold text-ink">
@@ -391,47 +384,10 @@ function CharacterDetails({
         </div>
       </div>
 
-      <p className="whitespace-pre-line rounded-xl border border-line bg-paper/65 p-3 text-xs leading-relaxed text-ink">
-        {character.description || "暂无详细描述。"}
-        {character.aliases?.length > 0 && (
-          <span className="block mt-2">
-            别名 · {character.aliases.join("、")}
-          </span>
-        )}
-        {character.status && (
-          <span
-            className={cn(
-              "block mt-2 font-semibold",
-              character.status === "uncertain"
-                ? "text-crimson"
-                : "text-teal-archive",
-            )}
-          >
-            {character.status === "uncertain"
-              ? "证据不足"
-              : graphStatusName(character.status)}
-          </span>
-        )}
+      <p className="rounded-xl border border-line bg-paper/65 p-3 text-xs leading-relaxed text-ink">
+        {character.description || "暂无人物档案描述。"}
       </p>
 
-      {character.quotes?.length > 0 && (
-        <section className="space-y-2">
-          <h3 className="text-xs font-bold text-ink">原文依据</h3>
-          {character.quotes.map((quote, index) => (
-            <button
-              key={index}
-              onClick={() => onJumpChapter(quote.chapter)}
-              className="block w-full cursor-pointer border-l-2 border-amber-archive/50 pl-3 text-left text-xs leading-relaxed text-ink-muted hover:text-teal-archive"
-            >
-              {quote.excerpt}
-              <span className="block text-[11px] text-teal-archive">
-                阅读第 {quote.chapter} 章
-                {quote.page ? " · 第 " + quote.page + " 页" : ""} ↗
-              </span>
-            </button>
-          ))}
-        </section>
-      )}
       <section className="space-y-2">
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-bold text-ink">直接关联</h3>
@@ -442,7 +398,7 @@ function CharacterDetails({
 
         {related.length === 0 ? (
           <p className="text-xs text-ink-subtle">
-            截至第 {chapter} 章尚未建立直接关联。
+            截至第 {chapter} 章尚未建立直接人物连线。
           </p>
         ) : (
           <div className="space-y-1.5">
@@ -451,7 +407,7 @@ function CharacterDetails({
                 relation.source === character.id
                   ? relation.target
                   : relation.source;
-              const otherName = names.get(otherId) ?? "未知节点";
+              const otherName = names.get(otherId) ?? "未知人物";
               return (
                 <div
                   key={relation.id}
@@ -478,8 +434,7 @@ function CharacterDetails({
                       → {otherName}
                     </button>
                     <span className="font-mono text-[10px] text-ink-subtle">
-                      {relationKindName(relation.kind)} · 第{" "}
-                      {relation.first_chapter} 章
+                      {relationKindName(relation.kind)} · 第 {relation.first_chapter} 章
                     </span>
                   </div>
                 </div>
@@ -511,7 +466,7 @@ function RelationDetails({
       <div className="flex items-center justify-between">
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-archive">
           <GitBranch size={14} />
-          <span>关联详情</span>
+          <span>人物关系档案</span>
         </span>
         <Badge tone={statusBadgeTone(relation.status)}>
           {graphStatusName(relation.status)}
@@ -524,7 +479,7 @@ function RelationDetails({
           onClick={() => source && onSelectCharacter(source.id)}
           className="font-serif text-base font-bold text-ink hover:text-teal-archive cursor-pointer"
         >
-          {source?.name ?? "未知节点"}
+          {source?.name ?? "未知人物"}
         </button>
         <div className="text-xs font-medium text-teal-archive">
           — {relation.label} ({relationKindName(relation.kind)}) —
@@ -534,7 +489,7 @@ function RelationDetails({
           onClick={() => target && onSelectCharacter(target.id)}
           className="font-serif text-base font-bold text-ink hover:text-teal-archive cursor-pointer"
         >
-          {target?.name ?? "未知节点"}
+          {target?.name ?? "未知人物"}
         </button>
       </div>
 

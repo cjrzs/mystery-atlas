@@ -9,7 +9,7 @@ from .analysis_retry import (
     can_restart_from_beginning,
     can_retry_from_checkpoint,
 )
-from .knowledge import knowledge_graph, last_report
+from .knowledge import completed_job
 from .models import (
     AnalysisJob,
     ChapterSnapshot,
@@ -35,12 +35,8 @@ def graph_for_work(
     work: Work,
     through_chapter: int,
     session: Session,
-    *,
-    legacy_only: bool = False,
 ) -> GraphSnapshot:
-    report = None if legacy_only else last_report(session, work.id)
-    if report:
-        return knowledge_graph(work.slug, through_chapter, report)
+    """Keep the original workbench contract and the persisted person and relation IDs."""
     people = list(
         session.scalars(
             select(Person)
@@ -171,8 +167,12 @@ def workbench_analysis(
     )
     edition = session.get(Edition, job.edition_id) if job else None
     permitted = bool(job and edition and can_manage_analysis(user, work, edition))
-    report = last_report(session, work.id)
-    metrics = report.engine if report else {}
+    completed = (
+        job
+        if job and job.status == "completed" and job.track == "full"
+        else completed_job(session, work.id)
+    )
+    metrics = (completed.result_summary or {}).get("engine") or {} if completed else {}
     return WorkbenchAnalysisResponse(
         engine={
             k: metrics[k]
@@ -210,9 +210,7 @@ def workbench_analysis(
             user=user,
             permitted=permitted,
         ),
-        graph=knowledge_graph(work.slug, through_chapter, report)
-        if report
-        else graph_for_work(work, through_chapter, session, legacy_only=True),
+        graph=graph_for_work(work, through_chapter, session),
         timeline=timeline,
         chapters=[
             WorkbenchChapterSnapshot(chapter=item.chapter, summary=item.summary)

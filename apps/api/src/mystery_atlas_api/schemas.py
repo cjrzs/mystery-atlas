@@ -259,21 +259,7 @@ class NotificationResponse(BaseModel):
     created_at: datetime
 
 
-class GraphQuote(BaseModel):
-    chapter: int
-    excerpt: str
-    start_char: int | None = None
-    end_char: int | None = None
-    page: int | None = None
-
-
 class GraphNode(BaseModel):
-    category: str = "person"
-    status: str = ""
-    quotes: list[GraphQuote] = Field(default_factory=list)
-    order: int = 0
-    story_time: str = ""
-    aliases: list[str] = Field(default_factory=list)
     id: str
     name: str
     role: str

@@ -107,8 +107,6 @@ export function WorkbenchTopbar({
       <button
         type="button"
         disabled={!readerBook}
-        aria-label={truthMode ? "退出真相" : "真相模式"}
-        title={truthMode ? "退出真相" : "真相模式"}
         onClick={onToggleTruthMode}
         className={cn(
           "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50",
@@ -118,9 +116,7 @@ export function WorkbenchTopbar({
         )}
       >
         {truthMode ? <EyeOff size={14} /> : <Eye size={14} />}
-        <span className="hidden sm:inline">
-          {truthMode ? "退出真相" : "真相模式"}
-        </span>
+        <span className="hidden sm:inline">{truthMode ? "退出真相" : "真相模式"}</span>
       </button>
 
       <button
