@@ -1,38 +1,198 @@
 @import "tailwindcss";
 @import "../styles/reader.css";
 
+/*
+ * 谜案经纬 · 设计基础
+ * 参考 Apple Human Interface Guidelines：系统字体、系统色、半透明材质、连续圆角、
+ * 弹性动效与自动深色模式。下列 token 名沿用旧命名以保证全站组件无缝切换：
+ *   teal-archive  → 主强调色（系统蓝）
+ *   paper / surface / ink / line → 背景层级、文字层级与分隔线
+ */
+
 @theme {
-  --color-paper: #f7f4ee;
-  --color-paper-muted: #efeae0;
-  --color-surface: #fdfbf7;
-  --color-ink: #1f2429;
-  --color-ink-muted: #5a616a;
-  --color-ink-subtle: #868b91;
-  --color-line: #dfd8ca;
-  --color-line-strong: #c5bba8;
+  /* —— 背景层级 —— */
+  --color-paper: #f5f5f7;
+  --color-paper-muted: #ebebf0;
+  --color-surface: #ffffff;
 
-  --color-teal-archive: #1d6a62;
-  --color-teal-deep: #15534c;
-  --color-teal-soft: #e1f0ed;
+  /* —— 文字层级 —— */
+  --color-ink: #1d1d1f;
+  --color-ink-muted: #6e6e73;
+  --color-ink-subtle: #8e8e93;
 
-  --color-crimson: #a63d33;
-  --color-crimson-soft: #f6e5e3;
+  /* —— 分隔线 —— */
+  --color-line: #e5e5ea;
+  --color-line-strong: #d2d2d7;
 
-  --color-indigo-archive: #3e5c8a;
-  --color-indigo-soft: #e7eef7;
+  /* —— 主强调色：系统蓝 —— */
+  --color-teal-archive: #0071e3;
+  --color-teal-deep: #0062c4;
+  --color-teal-soft: #e8f1fc;
 
-  --color-amber-archive: #9e7022;
-  --color-amber-soft: #f7eedb;
+  /* —— 系统语义色 —— */
+  --color-crimson: #e3342f;
+  --color-crimson-soft: #fdeeed;
 
-  --color-violet-archive: #6d5d85;
-  --color-violet-soft: #eeeaf5;
+  --color-indigo-archive: #5856d6;
+  --color-indigo-soft: #efeffc;
 
-  --font-sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --color-amber-archive: #c76a00;
+  --color-amber-soft: #fff4e5;
+
+  --color-violet-archive: #9a4fd0;
+  --color-violet-soft: #f6eefc;
+
+  --color-green-archive: #1f9d45;
+  --color-green-soft: #e7f7ec;
+
+  /* —— 字体：San Francisco + 苹方 —— */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Icons", "Helvetica Neue",
+    "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Icons", "Helvetica Neue",
+    "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
   --font-serif: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "STSong", Georgia, serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* —— 圆角：更饱满的连续圆角 —— */
+  --radius-xs: 0.25rem;
+  --radius-sm: 0.4375rem;
+  --radius-md: 0.5625rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.375rem;
+  --radius-3xl: 1.75rem;
+
+  /* —— 阴影：多层柔和投影，模拟真实光照 —— */
+  --shadow-2xs: 0 0.5px 1px rgb(0 0 0 / 0.04);
+  --shadow-xs: 0 0.5px 1px rgb(0 0 0 / 0.05), 0 1px 3px rgb(0 0 0 / 0.04);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.04), 0 2px 8px rgb(0 0 0 / 0.05);
+  --shadow-md: 0 1px 3px rgb(0 0 0 / 0.04), 0 6px 20px rgb(0 0 0 / 0.07);
+  --shadow-lg: 0 2px 6px rgb(0 0 0 / 0.04), 0 14px 36px rgb(0 0 0 / 0.1);
+  --shadow-xl: 0 4px 12px rgb(0 0 0 / 0.05), 0 24px 60px rgb(0 0 0 / 0.14);
+  --shadow-2xl: 0 8px 24px rgb(0 0 0 / 0.08), 0 36px 90px rgb(0 0 0 / 0.2);
+
+  /* —— 动效曲线 —— */
+  --ease-apple: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --default-transition-duration: 220ms;
+  --default-transition-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1);
+
+  --animate-dialog-in: dialog-in 0.42s cubic-bezier(0.32, 0.72, 0, 1) both;
+  --animate-overlay-in: overlay-in 0.28s ease-out both;
+  --animate-toast-in: toast-in 0.5s cubic-bezier(0.32, 0.72, 0, 1) both;
+  --animate-rise: rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-shimmer: shimmer 1.6s ease-in-out infinite;
+
+  @keyframes dialog-in {
+    from {
+      opacity: 0;
+      translate: 0 10px;
+      scale: 0.96;
+    }
+    to {
+      opacity: 1;
+      translate: none;
+      scale: none;
+    }
+  }
+
+  @keyframes overlay-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes toast-in {
+    from {
+      opacity: 0;
+      translate: 0 14px;
+      scale: 0.94;
+    }
+    to {
+      opacity: 1;
+      translate: none;
+      scale: none;
+    }
+  }
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      translate: 0 12px;
+    }
+    to {
+      opacity: 1;
+      translate: none;
+    }
+  }
+
+  @keyframes shimmer {
+    0% {
+      background-position: 200% 0;
+    }
+    100% {
+      background-position: -200% 0;
+    }
+  }
+}
+
+/* —— 深色模式：跟随系统，使用 Apple 深色系统色 —— */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-paper: #000000;
+    --color-paper-muted: #2c2c2e;
+    --color-surface: #1c1c1e;
+
+    --color-ink: #f5f5f7;
+    --color-ink-muted: #a1a1a6;
+    --color-ink-subtle: #7c7c80;
+
+    --color-line: #2c2c2e;
+    --color-line-strong: #3a3a3c;
+
+    --color-teal-archive: #0a84ff;
+    --color-teal-deep: #409cff;
+    --color-teal-soft: #0a2a4d;
+
+    --color-crimson: #ff6961;
+    --color-crimson-soft: #3b1513;
+
+    --color-indigo-archive: #7d7aff;
+    --color-indigo-soft: #1f1e45;
+
+    --color-amber-archive: #ffb340;
+    --color-amber-soft: #3a2607;
+
+    --color-violet-archive: #da8fff;
+    --color-violet-soft: #331a40;
+
+    --color-green-archive: #30d158;
+    --color-green-soft: #0e2f18;
+  }
 }
 
 @layer base {
+  :root {
+    color-scheme: light dark;
+    --material-bg: rgb(255 255 255 / 0.72);
+    --material-thick-bg: rgb(255 255 255 / 0.86);
+    --material-border: rgb(0 0 0 / 0.08);
+    --material-highlight: rgb(255 255 255 / 0.7);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --material-bg: rgb(28 28 30 / 0.72);
+      --material-thick-bg: rgb(36 36 38 / 0.88);
+      --material-border: rgb(255 255 255 / 0.1);
+      --material-highlight: rgb(255 255 255 / 0.08);
+    }
+  }
+
   html,
   body {
     margin: 0;
@@ -40,27 +200,157 @@
     background-color: var(--color-paper);
     color: var(--color-ink);
     font-family: var(--font-sans);
+    font-feature-settings: "kern";
+    text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* 标题使用 Display 光学尺寸，并略微收紧字距 */
+  .font-display {
+    letter-spacing: -0.012em;
   }
 
   ::selection {
-    background-color: var(--color-teal-soft);
-    color: var(--color-ink);
+    background-color: color-mix(in srgb, var(--color-teal-archive) 22%, transparent);
+    color: inherit;
+  }
+
+  :focus-visible {
+    outline-color: var(--color-teal-archive);
+  }
+
+  input,
+  textarea,
+  select {
+    caret-color: var(--color-teal-archive);
+  }
+
+  input[type="range"] {
+    accent-color: var(--color-teal-archive);
+  }
+
+  kbd {
+    font-family: var(--font-sans);
   }
 }
 
-/* 细微的纸质卷宗纹理网格（用于图谱画布和工作台空白底面） */
-.archive-grid-bg {
-  background-color: var(--color-paper);
-  background-image: radial-gradient(circle, rgba(165, 154, 134, 0.28) 1px, transparent 1px);
-  background-size: 22px 22px;
+@layer components {
+  /* —— 半透明材质（毛玻璃） —— */
+  .material-bar {
+    background-color: var(--material-bg);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    backdrop-filter: saturate(180%) blur(20px);
+  }
+
+  .material-glass {
+    background-color: var(--material-thick-bg);
+    -webkit-backdrop-filter: saturate(180%) blur(28px);
+    backdrop-filter: saturate(180%) blur(28px);
+    box-shadow:
+      inset 0 0.5px 0 var(--material-highlight),
+      0 0 0 0.5px var(--material-border),
+      0 10px 30px rgb(0 0 0 / 0.08),
+      0 30px 80px rgb(0 0 0 / 0.14);
+  }
+
+  /* 极细分隔线（视网膜屏 0.5px） */
+  .hairline-b {
+    box-shadow: inset 0 -0.5px 0 var(--material-border);
+  }
+
+  /* 卡片：白底 + 柔和投影 + 细描边 */
+  .apple-card {
+    background-color: var(--color-surface);
+    box-shadow:
+      0 0 0 0.5px var(--material-border),
+      0 1px 2px rgb(0 0 0 / 0.04),
+      0 4px 14px rgb(0 0 0 / 0.04);
+  }
+
+  .apple-card-hover {
+    transition:
+      transform 0.45s var(--ease-spring),
+      box-shadow 0.45s var(--ease-spring);
+  }
+
+  @media (hover: hover) {
+    .apple-card-hover:hover {
+      transform: translateY(-3px) scale(1.008);
+      box-shadow:
+        0 0 0 0.5px var(--material-border),
+        0 4px 10px rgb(0 0 0 / 0.05),
+        0 18px 44px rgb(0 0 0 / 0.1);
+    }
+  }
+
+  .apple-card-hover:active {
+    transform: scale(0.99);
+  }
+
+
+  /* 输入框：浅灰填充，聚焦时转白底 + 系统蓝光环 */
+  .apple-field {
+    background-color: color-mix(in srgb, var(--color-ink) 4.5%, transparent);
+    border: 1px solid transparent;
+    color: var(--color-ink);
+    transition:
+      background-color 0.2s var(--ease-apple),
+      border-color 0.2s var(--ease-apple),
+      box-shadow 0.2s var(--ease-apple);
+  }
+
+  .apple-field::placeholder {
+    color: var(--color-ink-subtle);
+  }
+
+  .apple-field:hover {
+    background-color: color-mix(in srgb, var(--color-ink) 6.5%, transparent);
+  }
+
+  .apple-field:focus,
+  .apple-field:focus-visible {
+    outline: none;
+    background-color: var(--color-surface);
+    border-color: var(--color-teal-archive);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-teal-archive) 22%, transparent);
+  }
 }
 
-/* 轻量化自定义滚动条 */
+/* 骨架屏流光 */
+.skeleton-shimmer {
+  background-image: linear-gradient(
+    90deg,
+    var(--color-paper-muted) 0%,
+    color-mix(in srgb, var(--color-paper-muted) 45%, var(--color-surface)) 50%,
+    var(--color-paper-muted) 100%
+  );
+  background-size: 200% 100%;
+}
+
+/* 背景点阵（图谱画布） */
+.archive-grid-bg {
+  background-color: var(--color-paper);
+  background-image: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--color-ink) 12%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 24px 24px;
+}
+
+/* 首页顶部氛围光 */
+.hero-aurora {
+  background:
+    radial-gradient(55% 110% at 8% 0%, color-mix(in srgb, var(--color-teal-archive) 14%, transparent), transparent 62%),
+    radial-gradient(48% 110% at 92% 0%, color-mix(in srgb, var(--color-indigo-archive) 12%, transparent), transparent 62%);
+}
+
+/* 轻量化滚动条 */
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--color-line-strong) transparent;
+  scrollbar-color: color-mix(in srgb, var(--color-ink) 22%, transparent) transparent;
 }
 
 /* 工作台桌面可拖拽三栏辅助类 */
@@ -113,4 +403,98 @@
   .reader-resize-handle {
     display: none;
   }
+}
+
+/* 尊重“减弱动态效果”系统设置 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* —— Apple 风格滑块 —— */
+.apple-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 20px;
+  background: transparent;
+  cursor: pointer;
+  --range-fill: var(--color-teal-archive);
+}
+
+.apple-range.apple-range-danger {
+  --range-fill: var(--color-crimson);
+}
+
+.apple-range:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.apple-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--range-fill) 0,
+    var(--range-fill) var(--range-progress, 50%),
+    color-mix(in srgb, var(--color-ink) 14%, transparent) var(--range-progress, 50%)
+  );
+}
+
+.apple-range::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-ink) 14%, transparent);
+}
+
+.apple-range::-moz-range-progress {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--range-fill);
+}
+
+.apple-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  margin-top: -7px;
+  height: 18px;
+  width: 18px;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 0.08),
+    0 2px 6px rgb(0 0 0 / 0.18),
+    0 0.5px 1px rgb(0 0 0 / 0.12);
+  transition: transform 0.2s var(--ease-spring);
+}
+
+.apple-range::-moz-range-thumb {
+  height: 18px;
+  width: 18px;
+  border: 0;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 0.08),
+    0 2px 6px rgb(0 0 0 / 0.18);
+}
+
+.apple-range:active::-webkit-slider-thumb {
+  transform: scale(1.12);
+}
+
+.apple-range:focus-visible {
+  outline: none;
+}
+
+.apple-range:focus-visible::-webkit-slider-thumb {
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--color-teal-archive) 30%, transparent),
+    0 2px 6px rgb(0 0 0 / 0.18);
 }

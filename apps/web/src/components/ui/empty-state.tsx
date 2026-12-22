@@ -17,22 +17,22 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        "flex flex-col items-center justify-center rounded-xl border border-dashed border-line-strong bg-surface/70 px-6 py-12 text-center",
+        "flex flex-col items-center justify-center rounded-2xl bg-surface/70 px-6 py-14 text-center ring-[0.5px] ring-line-strong/80",
         className,
       )}
     >
       {icon && (
-        <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-full border border-line bg-paper text-ink-muted">
+        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-ink/[0.05] text-ink-subtle">
           {icon}
         </div>
       )}
-      <h3 className="font-serif text-base font-bold text-ink">{title}</h3>
+      <h3 className="font-display text-[17px] font-semibold text-ink">{title}</h3>
       {description && (
-        <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-ink-muted">
+        <p className="mt-1.5 max-w-sm text-[13px] leading-relaxed text-ink-muted">
           {description}
         </p>
       )}
-      {action && <div className="mt-4">{action}</div>}
+      {action && <div className="mt-5">{action}</div>}
     </div>
   );
 }
@@ -41,7 +41,7 @@ export function Skeleton({ className }: { className?: string }) {
   return (
     <div
       className={cn(
-        "animate-pulse rounded-md bg-paper-muted/90",
+        "skeleton-shimmer animate-shimmer rounded-lg",
         className,
       )}
     />

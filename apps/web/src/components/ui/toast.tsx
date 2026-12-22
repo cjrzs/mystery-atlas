@@ -49,40 +49,35 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div
         aria-live="polite"
-        className="pointer-events-none fixed right-4 bottom-4 z-50 flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)]"
+        className="pointer-events-none fixed right-4 bottom-4 z-50 flex flex-col items-end gap-2 max-w-sm w-[calc(100vw-2rem)]"
       >
         {items.map((item) => (
           <div
             key={item.id}
-            className={cn(
-              "pointer-events-auto flex items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-sm shadow-lg backdrop-blur-sm",
-              item.tone === "success" &&
-                "border-teal-archive/30 bg-surface text-ink",
-              item.tone === "error" &&
-                "border-crimson/35 bg-crimson-soft text-crimson",
-              item.tone === "info" &&
-                "border-line-strong bg-surface text-ink",
-            )}
+            className="pointer-events-auto flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-ink material-glass animate-toast-in"
           >
-            {item.tone === "success" && (
-              <CheckCircle2 size={16} className="shrink-0 text-teal-archive" />
-            )}
-            {item.tone === "error" && (
-              <AlertCircle size={16} className="shrink-0 text-crimson" />
-            )}
-            {item.tone === "info" && (
-              <Info size={16} className="shrink-0 text-indigo-archive" />
-            )}
-            <span className="flex-1 text-xs font-medium leading-snug">
+            <span
+              className={cn(
+                "flex h-7 w-7 shrink-0 items-center justify-center rounded-full",
+                item.tone === "success" && "bg-green-archive text-white",
+                item.tone === "error" && "bg-crimson text-white",
+                item.tone === "info" && "bg-teal-archive text-white",
+              )}
+            >
+              {item.tone === "success" && <CheckCircle2 size={15} strokeWidth={2.4} />}
+              {item.tone === "error" && <AlertCircle size={15} strokeWidth={2.4} />}
+              {item.tone === "info" && <Info size={15} strokeWidth={2.4} />}
+            </span>
+            <span className="flex-1 text-[13px] font-medium leading-snug">
               {item.message}
             </span>
             <button
               type="button"
               onClick={() => dismiss(item.id)}
               aria-label="关闭提示"
-              className="rounded p-0.5 opacity-60 hover:opacity-100 cursor-pointer"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-ink-subtle transition-colors hover:bg-ink/[0.06] hover:text-ink cursor-pointer"
             >
-              <X size={14} />
+              <X size={13} strokeWidth={2.5} />
             </button>
           </div>
         ))}

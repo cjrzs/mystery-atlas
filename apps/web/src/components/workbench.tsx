@@ -751,9 +751,9 @@ export function Workbench({
               updateReaderPanelRatio(event.clientX);
             }}
             onPointerUp={finishReaderResize}
-            className="reader-resize-handle group relative z-10 flex items-center justify-center bg-paper hover:bg-teal-soft transition-colors"
+            className="reader-resize-handle group relative z-10 flex items-center justify-center bg-paper transition-colors"
           >
-            <span className="h-10 w-1 rounded-full bg-line-strong group-hover:bg-teal-archive transition-colors" />
+            <span className="h-9 w-[5px] rounded-full bg-ink/[0.14] transition-[background-color,height] duration-300 ease-spring group-hover:h-14 group-hover:bg-teal-archive group-active:bg-teal-archive group-focus-visible:bg-teal-archive" />
           </div>
         )}
 
@@ -767,14 +767,14 @@ export function Workbench({
             )}
           >
             {/* 视图切换工具条 */}
-            <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-line bg-surface px-3">
+            <div className="flex h-12 shrink-0 items-center gap-2 bg-paper px-3">
               {!readerOpen && (
                 <button
                   type="button"
                   onClick={() => setReaderOpen(true)}
                   title="展开阅读器"
                   aria-label="展开阅读器"
-                  className="hidden md:flex h-7 w-7 items-center justify-center rounded-md border border-line bg-paper text-ink-muted hover:text-teal-archive cursor-pointer"
+                  className="hidden md:flex h-8 w-8 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-ink/[0.06] hover:text-ink cursor-pointer"
                 >
                   <BookOpen size={15} />
                 </button>
@@ -782,7 +782,7 @@ export function Workbench({
 
               <nav
                 aria-label="分析视图"
-                className="flex items-center gap-1 overflow-x-auto"
+                className="flex items-center gap-0.5 overflow-x-auto rounded-[10px] bg-ink/[0.06] p-[3px]"
               >
                 {(
                   [
@@ -797,10 +797,10 @@ export function Workbench({
                     type="button"
                     onClick={() => setMainView(view)}
                     className={cn(
-                      "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer",
+                      "inline-flex shrink-0 items-center gap-1.5 rounded-[7px] px-3 py-1 text-[12px] font-medium transition-[background-color,color,box-shadow] duration-200 cursor-pointer",
                       mainView === view
-                        ? "bg-teal-soft text-teal-archive"
-                        : "text-ink-muted hover:bg-paper-muted hover:text-ink",
+                        ? "bg-surface text-ink shadow-[0_0_0_0.5px_rgb(0_0_0/0.04),0_3px_8px_rgb(0_0_0/0.1),0_1px_1px_rgb(0_0_0/0.04)] dark:bg-paper-muted [&_svg]:text-teal-archive"
+                        : "text-ink-muted hover:text-ink",
                     )}
                   >
                     <Icon size={14} />
@@ -817,7 +817,7 @@ export function Workbench({
                   onClick={() => graphHandleRef.current?.focusSelected()}
                   title="聚焦当前人物"
                   aria-label="聚焦当前人物"
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-paper-muted hover:text-teal-archive cursor-pointer"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-ink/[0.06] hover:text-ink cursor-pointer"
                 >
                   <Focus size={15} />
                 </button>
@@ -829,7 +829,7 @@ export function Workbench({
                 onClick={() => setTabletInspectorOpen((prev) => !prev)}
                 title="打开详情与助手面板"
                 aria-label="打开详情与助手面板"
-                className="hidden md:flex xl:hidden h-7 items-center gap-1 rounded-md border border-line bg-paper px-2 text-xs font-medium text-ink hover:border-teal-archive cursor-pointer"
+                className="hidden md:flex xl:hidden h-8 items-center gap-1.5 rounded-full bg-ink/[0.06] px-3 text-[12px] font-medium text-ink transition-colors hover:bg-ink/[0.1] cursor-pointer"
               >
                 <MessageSquareText size={14} className="text-teal-archive" />
                 <span>详情</span>
@@ -842,7 +842,7 @@ export function Workbench({
                   onClick={() => setInspectorOpen(true)}
                   title="展开分析面板"
                   aria-label="展开分析面板"
-                  className="hidden xl:flex h-7 w-7 items-center justify-center rounded-md border border-line bg-paper text-ink-muted hover:text-teal-archive cursor-pointer"
+                  className="hidden xl:flex h-8 w-8 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-ink/[0.06] hover:text-ink cursor-pointer"
                 >
                   <MessageSquareText size={15} />
                 </button>
@@ -866,7 +866,7 @@ export function Workbench({
             ) : mainView === "graph" ? (
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 {/* 图谱筛选与图例条 */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface/75 px-3.5 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 pb-2.5 pt-0.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="inline-flex items-center gap-1 text-[11px] font-medium text-ink-subtle">
                       <Filter size={12} />
@@ -880,10 +880,10 @@ export function Workbench({
                           type="button"
                           onClick={() => toggleRelationKinds(kinds)}
                           className={cn(
-                            "rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer",
+                            "rounded-full px-2.5 py-1 text-[11px] font-medium transition-[background-color,color,transform] duration-200 active:scale-95 cursor-pointer",
                             active
-                              ? "border-teal-archive/40 bg-teal-soft text-teal-archive"
-                              : "border-line bg-surface text-ink-subtle hover:text-ink",
+                              ? "bg-teal-archive text-white"
+                              : "bg-ink/[0.05] text-ink-muted hover:bg-ink/[0.09] hover:text-ink",
                           )}
                         >
                           {relationKindName(category)}
@@ -894,7 +894,7 @@ export function Workbench({
 
                   <div className="hidden sm:flex items-center gap-3 text-[11px] text-ink-muted">
                     <span className="inline-flex items-center gap-1.5">
-                      <span className="h-0.5 w-4 bg-ink-muted" />
+                      <span className="h-0.5 w-4 rounded-full bg-ink-muted" />
                       <span>已确认</span>
                     </span>
                     <span className="inline-flex items-center gap-1.5">
@@ -985,19 +985,19 @@ export function Workbench({
         {/* 平板端（769px~1180px）右侧滑出抽屉 */}
         {!readerFocused && tabletInspectorOpen && (
           <div
-            className="fixed inset-0 z-40 hidden md:flex xl:hidden justify-end bg-ink/35 backdrop-blur-[1px]"
+            className="fixed inset-0 z-40 hidden md:flex xl:hidden justify-end bg-black/20 p-2 backdrop-blur-[3px] animate-overlay-in"
             onMouseDown={(event) => {
               if (event.target === event.currentTarget) {
                 setTabletInspectorOpen(false);
               }
             }}
           >
-            <div className="relative flex h-full w-96 max-w-[90vw] flex-col bg-surface shadow-2xl">
+            <div className="relative flex h-full w-96 max-w-[90vw] flex-col overflow-hidden rounded-[22px] material-glass animate-dialog-in">
               <button
                 type="button"
                 onClick={() => setTabletInspectorOpen(false)}
                 aria-label="关闭侧滑详情"
-                className="absolute right-2.5 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-paper-muted hover:text-ink cursor-pointer"
+                className="absolute right-2.5 top-2.5 z-10 flex h-7 w-7 items-center justify-center rounded-full bg-ink/[0.06] text-ink-muted transition-colors hover:bg-ink/[0.1] hover:text-ink cursor-pointer"
               >
                 <X size={16} />
               </button>
@@ -1033,7 +1033,7 @@ export function Workbench({
       {/* 手机端底部三标签切换栏 */}
       <nav
         aria-label="移动端工作台切换"
-        className="flex md:hidden h-13 shrink-0 items-center justify-around border-t border-line bg-surface px-2"
+        className="flex md:hidden h-14 shrink-0 items-center justify-around px-2 pb-[env(safe-area-inset-bottom)] material-bar shadow-[inset_0_0.5px_0_var(--material-border)]"
       >
         {(
           [
@@ -1049,11 +1049,11 @@ export function Workbench({
               type="button"
               onClick={() => setMobilePane(pane)}
               className={cn(
-                "flex flex-1 flex-col items-center justify-center gap-0.5 py-1 text-[11px] font-medium transition-colors cursor-pointer",
-                active ? "text-teal-archive font-semibold" : "text-ink-muted",
+                "flex flex-1 flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-medium transition-[color,transform] duration-200 active:scale-90 cursor-pointer",
+                active ? "text-teal-archive" : "text-ink-subtle",
               )}
             >
-              <Icon size={17} />
+              <Icon size={21} strokeWidth={active ? 2.2 : 1.8} />
               <span>{label}</span>
             </button>
           );
@@ -1076,7 +1076,7 @@ export function Workbench({
         }
       >
         <div className="px-5 py-4">
-          <div className="flex items-start gap-2.5 rounded-xl border border-crimson/25 bg-crimson-soft/65 p-3 text-xs text-crimson">
+          <div className="flex items-start gap-2.5 rounded-xl bg-crimson/10 p-3 text-[13px] leading-relaxed text-crimson">
             <ShieldAlert size={16} className="mt-0.5 shrink-0" />
             <span>你可以随时点击顶部“退出真相”或拖回进度滑块，恢复按当前阅读章节显示。</span>
           </div>

@@ -1,17 +1,15 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, Suspense, useEffect, useState } from "react";
 import {
   AlertCircle,
-  ArrowLeft,
-  BookOpenText,
   LogIn,
   ShieldCheck,
   UserPlus,
 } from "lucide-react";
 import { AppHeader } from "@/components/app-header";
+import { AppMark } from "@/components/ui/app-mark";
 import { useAuth } from "@/components/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/empty-state";
@@ -81,42 +79,33 @@ function LoginContent() {
   return (
     <div className="min-h-screen bg-paper">
       <AppHeader />
-      <main className="mx-auto flex max-w-md flex-col justify-center px-4 py-10 sm:py-16">
+      <main className="relative mx-auto flex max-w-[440px] flex-col justify-center px-4 py-12 sm:py-20">
+        <div
+          aria-hidden="true"
+          className="hero-aurora pointer-events-none absolute inset-x-[-40%] top-0 h-[360px] opacity-80 blur-3xl"
+        />
         <section
           aria-labelledby="auth-title"
-          className="overflow-hidden rounded-2xl border border-line-strong bg-surface shadow-sm"
+          className="relative overflow-hidden rounded-[28px] apple-card animate-rise"
         >
-          <div className="h-1.5 w-full bg-teal-archive" />
-
-          <div className="p-6 sm:p-7 space-y-6">
-            <header className="flex items-start gap-3">
-              <Link
-                href="/"
-                aria-label="返回公共档案"
-                className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-paper text-ink-muted hover:border-line-strong hover:text-ink"
+          <div className="p-7 sm:p-9 space-y-7">
+            <header className="flex flex-col items-center text-center">
+              <AppMark size={64} />
+              <h1
+                id="auth-title"
+                className="mt-5 font-display text-[28px] font-semibold tracking-tight text-ink"
               >
-                <ArrowLeft size={16} />
-              </Link>
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-soft text-teal-archive border border-teal-archive/20">
-                <BookOpenText size={20} />
-              </span>
-              <div>
-                <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-subtle">
-                  Mystery Atlas Account
-                </p>
-                <h1
-                  id="auth-title"
-                  className="mt-0.5 font-serif text-xl font-bold text-ink"
-                >
-                  {mode === "login" ? "登录谜案经纬" : "创建读者账户"}
-                </h1>
-              </div>
+                {mode === "login" ? "登录谜案经纬" : "创建读者账户"}
+              </h1>
+              <p className="mt-1.5 text-[15px] text-ink-muted">
+                {mode === "login" ? "使用你的谜案经纬账户继续追查。" : "一个账户，同步全部阅读与推理。"}
+              </p>
             </header>
 
             <div
               role="tablist"
               aria-label="账户操作"
-              className="grid grid-cols-2 rounded-xl border border-line bg-paper-muted/75 p-1"
+              className="grid grid-cols-2 rounded-[11px] bg-ink/[0.06] p-[3px]"
             >
               <button
                 type="button"
@@ -127,9 +116,9 @@ function LoginContent() {
                   setError("");
                 }}
                 className={cn(
-                  "rounded-lg py-2 text-xs font-semibold transition-all cursor-pointer",
+                  "rounded-[8px] py-1.5 text-[13px] font-medium transition-[background-color,color,box-shadow] duration-200 cursor-pointer",
                   mode === "login"
-                    ? "bg-surface text-ink shadow-xs"
+                    ? "bg-surface text-ink shadow-[0_0_0_0.5px_rgb(0_0_0/0.04),0_3px_8px_rgb(0_0_0/0.12),0_3px_1px_rgb(0_0_0/0.04)] dark:bg-paper-muted"
                     : "text-ink-muted hover:text-ink",
                 )}
               >
@@ -144,9 +133,9 @@ function LoginContent() {
                   setError("");
                 }}
                 className={cn(
-                  "rounded-lg py-2 text-xs font-semibold transition-all cursor-pointer",
+                  "rounded-[8px] py-1.5 text-[13px] font-medium transition-[background-color,color,box-shadow] duration-200 cursor-pointer",
                   mode === "register"
-                    ? "bg-surface text-ink shadow-xs"
+                    ? "bg-surface text-ink shadow-[0_0_0_0.5px_rgb(0_0_0/0.04),0_3px_8px_rgb(0_0_0/0.12),0_3px_1px_rgb(0_0_0/0.04)] dark:bg-paper-muted"
                     : "text-ink-muted hover:text-ink",
                 )}
               >
@@ -156,8 +145,8 @@ function LoginContent() {
 
             <form className="space-y-4" onSubmit={submit}>
               {mode === "register" && (
-                <label className="block space-y-1.5 text-xs">
-                  <span className="font-semibold text-ink">显示名称</span>
+                <label className="block space-y-1.5 text-[13px]">
+                  <span className="pl-1 font-medium text-ink-muted">显示名称</span>
                   <input
                     autoComplete="name"
                     required
@@ -165,13 +154,13 @@ function LoginContent() {
                     value={displayName}
                     onChange={(event) => setDisplayName(event.target.value)}
                     placeholder="用于站内署名与档案维护展示"
-                    className="h-10 w-full rounded-xl border border-line bg-paper/60 px-3.5 text-sm text-ink placeholder:text-ink-subtle focus:border-teal-archive focus:bg-surface focus:outline-none"
+                    className="h-12 w-full rounded-xl px-4 text-[15px] apple-field"
                   />
                 </label>
               )}
 
-              <label className="block space-y-1.5 text-xs">
-                <span className="font-semibold text-ink">邮箱地址</span>
+              <label className="block space-y-1.5 text-[13px]">
+                <span className="pl-1 font-medium text-ink-muted">邮箱地址</span>
                 <input
                   autoComplete="email"
                   required
@@ -179,12 +168,12 @@ function LoginContent() {
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
                   placeholder="reader@example.com"
-                  className="h-10 w-full rounded-xl border border-line bg-paper/60 px-3.5 text-sm text-ink placeholder:text-ink-subtle focus:border-teal-archive focus:bg-surface focus:outline-none"
+                  className="h-12 w-full rounded-xl px-4 text-[15px] apple-field"
                 />
               </label>
 
-              <label className="block space-y-1.5 text-xs">
-                <span className="font-semibold text-ink">密码</span>
+              <label className="block space-y-1.5 text-[13px]">
+                <span className="pl-1 font-medium text-ink-muted">密码</span>
                 <input
                   autoComplete={
                     mode === "login" ? "current-password" : "new-password"
@@ -196,14 +185,14 @@ function LoginContent() {
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                   placeholder="至少 8 位字符"
-                  className="h-10 w-full rounded-xl border border-line bg-paper/60 px-3.5 text-sm text-ink placeholder:text-ink-subtle focus:border-teal-archive focus:bg-surface focus:outline-none"
+                  className="h-12 w-full rounded-xl px-4 text-[15px] apple-field"
                 />
               </label>
 
               {error && (
                 <p
                   role="alert"
-                  className="flex items-center gap-2 rounded-xl border border-crimson/30 bg-crimson-soft px-3.5 py-2.5 text-xs text-crimson"
+                  className="flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs text-crimson bg-crimson-soft"
                 >
                   <AlertCircle size={14} className="shrink-0" />
                   <span>{error}</span>
@@ -228,7 +217,7 @@ function LoginContent() {
               </Button>
             </form>
 
-            <div className="flex items-center gap-2 border-t border-line pt-4 text-[11px] text-ink-subtle">
+            <div className="flex items-center justify-center gap-2 text-center text-[12px] leading-relaxed text-ink-subtle">
               <ShieldCheck size={14} className="shrink-0 text-teal-archive" />
               <span>
                 登录后可跨设备同步阅读进度、私密上传书籍并参与公共档案维护。

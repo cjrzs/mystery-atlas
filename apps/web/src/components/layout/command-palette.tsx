@@ -284,7 +284,7 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
       {children}
       {isOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-start justify-center bg-ink/45 backdrop-blur-[2px] px-4 pt-[10vh]"
+          className="fixed inset-0 z-50 flex items-start justify-center bg-black/20 px-4 pt-[12vh] backdrop-blur-[3px] animate-overlay-in"
           role="dialog"
           aria-modal="true"
           aria-label="全局档案检索"
@@ -292,9 +292,9 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
             if (event.target === event.currentTarget) close();
           }}
         >
-          <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-line-strong bg-surface shadow-2xl">
-            <div className="flex items-center gap-3 border-b border-line px-4 py-3.5 bg-paper/50">
-              <Search size={17} className="shrink-0 text-teal-archive" />
+          <div className="w-full max-w-[640px] overflow-hidden rounded-[26px] material-glass animate-dialog-in">
+            <div className="flex items-center gap-3 px-5 py-4">
+              <Search size={22} strokeWidth={2.2} className="shrink-0 text-ink-subtle" />
               <input
                 ref={inputRef}
                 value={query}
@@ -303,47 +303,44 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
                   setActiveIndex(0);
                 }}
                 onKeyDown={handleKeyDown}
-                placeholder="搜索作品、作者、标签，或当前书籍已出场人物与章节…"
-                className="w-full bg-transparent text-sm text-ink placeholder:text-ink-subtle focus:outline-none"
+                placeholder="搜索作品、作者、人物与章节"
+                className="w-full bg-transparent font-display text-[22px] font-normal tracking-[-0.01em] text-ink placeholder:text-ink-subtle/80 focus:outline-none"
               />
               {query && (
                 <button
                   type="button"
                   onClick={() => setQuery("")}
                   aria-label="清空搜索词"
-                  className="rounded p-1 text-ink-muted hover:bg-paper-muted hover:text-ink cursor-pointer"
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-ink/[0.12] text-surface transition-colors hover:bg-ink/[0.2] cursor-pointer"
                 >
-                  <X size={15} />
+                  <X size={13} strokeWidth={3} />
                 </button>
               )}
-              <kbd className="hidden sm:inline-flex items-center rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
-                ESC
-              </kbd>
             </div>
 
-            <div className="max-h-[58vh] overflow-y-auto p-2">
+            <div className="max-h-[56vh] overflow-y-auto border-t border-line/70 px-2.5 pb-2.5 pt-1.5">
               {loading && entries.length === 0 && (
-                <div className="flex items-center justify-center gap-2 py-10 text-xs text-ink-muted">
+                <div className="flex items-center justify-center gap-2 py-12 text-[13px] text-ink-muted">
                   <Sparkles size={14} className="animate-pulse text-teal-archive" />
                   <span>正在检索档案索引…</span>
                 </div>
               )}
 
               {!loading && entries.length === 0 && (
-                <div className="py-10 text-center">
-                  <p className="text-sm font-medium text-ink">未找到匹配条目</p>
-                  <p className="mt-1 text-xs text-ink-muted">
+                <div className="py-12 text-center">
+                  <p className="text-[15px] font-medium text-ink">没有结果</p>
+                  <p className="mt-1 text-[13px] text-ink-muted">
                     换个书名、作者或标签关键词试试
                   </p>
                 </div>
               )}
 
               {grouped.map(([section, items]) => (
-                <div key={section} className="mb-2 last:mb-0">
-                  <div className="px-2.5 py-1.5 text-[11px] font-semibold tracking-wider text-ink-subtle">
+                <div key={section} className="mt-1.5 first:mt-0">
+                  <div className="px-3 pb-1 pt-2 text-[12px] font-semibold text-ink-subtle">
                     {section}
                   </div>
-                  <div className="space-y-0.5">
+                  <div className="space-y-px">
                     {items.map(({ entry, flatIndex }) => {
                       const active = flatIndex === clampedIndex;
                       return (
@@ -353,28 +350,35 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
                           onMouseEnter={() => setActiveIndex(flatIndex)}
                           onClick={entry.action}
                           className={cn(
-                            "flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors cursor-pointer",
-                            active
-                              ? "bg-teal-soft/75 text-ink"
-                              : "text-ink hover:bg-paper-muted/70",
+                            "flex w-full items-center gap-3 rounded-[10px] px-3 py-2 text-left cursor-pointer",
+                            active ? "bg-teal-archive text-white" : "text-ink",
                           )}
                         >
-                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-line bg-surface">
+                          <span
+                            className={cn(
+                              "flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px]",
+                              active
+                                ? "bg-white/20 [&_svg]:!text-white"
+                                : "bg-surface shadow-[0_0_0_0.5px_var(--material-border),0_1px_2px_rgb(0_0_0/0.06)]",
+                            )}
+                          >
                             {entry.icon}
                           </span>
                           <div className="min-w-0 flex-1">
-                            <div className="truncate text-sm font-medium">
+                            <div className="truncate text-[14px] font-medium">
                               {entry.title}
                             </div>
-                            <div className="truncate text-xs text-ink-muted">
+                            <div
+                              className={cn(
+                                "truncate text-[12px]",
+                                active ? "text-white/75" : "text-ink-muted",
+                              )}
+                            >
                               {entry.subtitle}
                             </div>
                           </div>
                           {active && (
-                            <CornerDownLeft
-                              size={14}
-                              className="shrink-0 text-teal-archive"
-                            />
+                            <CornerDownLeft size={14} className="shrink-0 text-white/80" />
                           )}
                         </button>
                       );
@@ -384,9 +388,18 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
               ))}
             </div>
 
-            <div className="flex items-center justify-between border-t border-line bg-paper/70 px-4 py-2 text-[11px] text-ink-subtle">
-              <span>方向键选择 · 回车直达</span>
-              <span>ESC 关闭</span>
+            <div className="flex items-center justify-between border-t border-line/70 px-5 py-2.5 text-[11px] text-ink-subtle">
+              <span className="inline-flex items-center gap-1.5">
+                <kbd className="rounded-[5px] bg-ink/[0.07] px-1.5 py-px font-sans">↑</kbd>
+                <kbd className="rounded-[5px] bg-ink/[0.07] px-1.5 py-px font-sans">↓</kbd>
+                <span>选择</span>
+                <kbd className="ml-2 rounded-[5px] bg-ink/[0.07] px-1.5 py-px font-sans">↩</kbd>
+                <span>打开</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <kbd className="rounded-[5px] bg-ink/[0.07] px-1.5 py-px font-sans">esc</kbd>
+                <span>关闭</span>
+              </span>
             </div>
           </div>
         </div>

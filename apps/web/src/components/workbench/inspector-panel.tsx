@@ -7,7 +7,7 @@ import {
   FileCheck2,
   GitBranch,
   PanelRightClose,
-  Send,
+  ArrowUp,
   Sparkles,
   UserRound,
 } from "lucide-react";
@@ -33,20 +33,21 @@ import {
   type Selection,
 } from "./utils";
 
+/* Apple 通讯录风格头像：按人物阵营使用系统色渐变 */
 function groupAvatarTone(group: string): string {
   switch (group) {
     case "investigator":
-      return "bg-teal-soft text-teal-archive border-teal-archive/25";
+      return "from-[#64a8ff] to-[#1f6bf0]";
     case "victim":
-      return "bg-crimson-soft text-crimson border-crimson/25";
+      return "from-[#ff8a80] to-[#e0354b]";
     case "family":
-      return "bg-indigo-soft text-indigo-archive border-indigo-archive/25";
+      return "from-[#9b93ff] to-[#5a4be0]";
     case "staff":
-      return "bg-amber-soft text-amber-archive border-amber-archive/25";
+      return "from-[#ffc46b] to-[#f08a24]";
     case "outsider":
-      return "bg-violet-soft text-violet-archive border-violet-archive/25";
+      return "from-[#d99bff] to-[#9a4fd0]";
     default:
-      return "bg-paper-muted text-ink border-line";
+      return "from-[#b4b8c2] to-[#7c818c]";
   }
 }
 
@@ -68,11 +69,17 @@ function groupBadgeTone(group: string): BadgeTone {
 }
 
 function statusBadgeTone(status: string): BadgeTone {
-  if (status === "confirmed") return "teal";
+  if (status === "confirmed") return "green";
   if (status === "disputed") return "crimson";
   if (status === "inferred") return "amber";
   return "neutral";
 }
+
+const segmentClass =
+  "inline-flex flex-1 items-center justify-center gap-1 rounded-[7px] px-2 py-1 text-[12px] font-medium transition-[background-color,color,box-shadow] duration-200 cursor-pointer";
+const segmentActive =
+  "bg-surface text-ink shadow-[0_0_0_0.5px_rgb(0_0_0/0.04),0_3px_8px_rgb(0_0_0/0.1),0_1px_1px_rgb(0_0_0/0.04)] dark:bg-paper-muted";
+const segmentIdle = "text-ink-muted hover:text-ink";
 
 type InspectorPanelProps = {
   tab: InspectorTab;
@@ -120,56 +127,41 @@ export function InspectorPanel({
       )}
     >
       {/* 顶部页签 */}
-      <div className="flex h-11 shrink-0 items-center gap-1 border-b border-line bg-paper/65 px-2.5">
+      <div className="flex h-12 shrink-0 items-center gap-2 px-3">
+        <div className="flex flex-1 items-center gap-0.5 rounded-[10px] bg-ink/[0.06] p-[3px]">
         <button
           type="button"
           onClick={() => onTabChange("details")}
-          className={cn(
-            "rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer",
-            tab === "details"
-              ? "bg-surface text-ink shadow-2xs border border-line"
-              : "text-ink-muted hover:text-ink",
-          )}
+          className={cn(segmentClass, tab === "details" ? segmentActive : segmentIdle)}
         >
           详情
         </button>
         <button
           type="button"
           onClick={() => onTabChange("evidence")}
-          className={cn(
-            "inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer",
-            tab === "evidence"
-              ? "bg-surface text-ink shadow-2xs border border-line"
-              : "text-ink-muted hover:text-ink",
-          )}
+          className={cn(segmentClass, tab === "evidence" ? segmentActive : segmentIdle)}
         >
           <span>证据</span>
-          <span className="rounded-full bg-paper-muted px-1.5 font-mono text-[10px] tabular-nums text-ink-muted">
+          <span className="rounded-full bg-ink/[0.08] px-1.5 text-[10px] font-semibold tabular-nums text-ink-muted">
             {visibleEvidence.length}
           </span>
         </button>
         <button
           type="button"
           onClick={() => onTabChange("assistant")}
-          className={cn(
-            "inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer",
-            tab === "assistant"
-              ? "bg-teal-soft text-teal-archive border border-teal-archive/20"
-              : "text-ink-muted hover:text-ink",
-          )}
+          className={cn(segmentClass, tab === "assistant" ? segmentActive : segmentIdle)}
         >
           <Sparkles size={12} />
           <span>助手</span>
         </button>
-
-        <div className="flex-1" />
+        </div>
 
         <button
           type="button"
           onClick={onClose}
           title="收起分析面板"
           aria-label="收起分析面板"
-          className="hidden md:flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-paper-muted hover:text-ink cursor-pointer"
+          className="hidden md:flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-ink/[0.06] hover:text-ink cursor-pointer"
         >
           <PanelRightClose size={15} />
         </button>
@@ -209,7 +201,7 @@ export function InspectorPanel({
       {/* 证据清单页签 */}
       {tab === "evidence" && (
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-teal-archive">
+          <div className="flex items-center gap-1.5 px-1 text-[12px] font-semibold text-ink-subtle">
             <FileCheck2 size={14} />
             <span>截至第 {chapter} 章可见证据</span>
           </div>
@@ -221,13 +213,13 @@ export function InspectorPanel({
                   key={evidence.id}
                   type="button"
                   onClick={() => onJumpChapter(evidence.first_chapter)}
-                  className="w-full rounded-xl border border-line bg-paper/55 p-3 text-left transition-all hover:border-teal-archive/40 hover:bg-surface cursor-pointer"
+                  className="w-full rounded-2xl bg-ink/[0.035] p-3.5 text-left transition-[background-color,transform] duration-200 hover:bg-ink/[0.06] active:scale-[0.99] cursor-pointer"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <Badge tone={statusBadgeTone(evidence.status)}>
                       {graphStatusName(evidence.status)}
                     </Badge>
-                    <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-ink-subtle">
+                    <span className="inline-flex items-center gap-0.5 tabular-nums text-[10px] text-ink-subtle">
                       第 {evidence.first_chapter} 章 ·{" "}
                       {clueCategoryName(evidence.clue_category || evidence.source_type)}
                       {evidence.lifecycle_stage
@@ -236,14 +228,14 @@ export function InspectorPanel({
                       <ArrowUpRight size={11} />
                     </span>
                   </div>
-                  <div className="mt-2 font-serif text-sm font-bold text-ink">
+                  <div className="mt-2 font-display text-[15px] font-semibold text-ink">
                     {evidence.title}
                   </div>
-                  <p className="mt-1 text-xs leading-relaxed text-ink-muted">
+                  <p className="mt-1 text-[13px] leading-relaxed text-ink-muted">
                     {evidence.summary}
                   </p>
                   {evidence.reasoning_value && (
-                    <p className="mt-1.5 text-[11px] leading-relaxed text-teal-archive">
+                    <p className="mt-2 text-[12px] leading-relaxed text-teal-archive">
                       推理价值：{evidence.reasoning_value}
                     </p>
                   )}
@@ -264,12 +256,12 @@ export function InspectorPanel({
       {/* 防剧透助手页签 */}
       {tab === "assistant" && (
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex items-center gap-2.5 border-b border-line bg-teal-soft/45 px-4 py-3">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-teal-archive text-white">
-              <Bot size={15} />
+          <div className="flex items-center gap-3 border-b border-line/70 px-4 py-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-[#7aa8ff] via-[#5b6cff] to-[#9a4fd0] text-white shadow-[inset_0_0.5px_0_rgb(255_255_255/0.4)]">
+              <Bot size={17} />
             </span>
             <div className="min-w-0 leading-tight">
-              <div className="truncate text-xs font-bold text-ink">
+              <div className="truncate text-[14px] font-semibold text-ink">
                 {readerBook?.work_title ?? "本书"}助手
               </div>
               <div className="mt-0.5 text-[11px] text-ink-muted">
@@ -278,9 +270,9 @@ export function InspectorPanel({
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">
+          <div className="flex flex-1 flex-col overflow-y-auto px-3.5 py-4 space-y-1.5">
             {messages.length === 0 && (
-              <div className="rounded-xl border border-line bg-paper/75 p-3 text-xs leading-relaxed text-ink-muted">
+              <div className="mx-auto max-w-[260px] py-6 text-center text-[12px] leading-relaxed text-ink-subtle">
                 你可以随时询问截至第 <strong className="text-ink">{chapter}</strong>{" "}
                 章的人物关系、疑点或线索；回答仅基于本书当前已生成的结构化证据。
               </div>
@@ -289,10 +281,10 @@ export function InspectorPanel({
               <div
                 key={`${message.role}-${index}`}
                 className={cn(
-                  "rounded-xl px-3.5 py-2.5 text-xs leading-relaxed",
+                  "max-w-[82%] rounded-[18px] px-3.5 py-2 text-[14px] leading-snug whitespace-pre-wrap animate-rise",
                   message.role === "user"
-                    ? "ml-6 bg-ink text-paper"
-                    : "mr-4 border border-line bg-paper/75 text-ink",
+                    ? "self-end rounded-br-[6px] bg-teal-archive text-white"
+                    : "self-start rounded-bl-[6px] bg-ink/[0.07] text-ink",
                 )}
               >
                 {message.text}
@@ -302,22 +294,22 @@ export function InspectorPanel({
 
           <form
             onSubmit={onAskAssistant}
-            className="flex items-center gap-2 border-t border-line bg-paper/60 p-3"
+            className="flex items-center gap-2 border-t border-line/70 px-3 py-2.5"
           >
             <input
               value={question}
               disabled={!readerBook}
               onChange={(event) => onQuestionChange(event.target.value)}
               placeholder="询问人物关系、线索或矛盾…"
-              className="h-9 flex-1 rounded-lg border border-line bg-surface px-3 text-xs text-ink placeholder:text-ink-subtle focus:border-teal-archive focus:outline-none disabled:opacity-50"
+              className="h-9 flex-1 rounded-full bg-surface px-4 text-[14px] text-ink shadow-[inset_0_0_0_1px_var(--color-line-strong)] placeholder:text-ink-subtle transition-shadow focus:shadow-[inset_0_0_0_1px_var(--color-teal-archive),0_0_0_3px_color-mix(in_srgb,var(--color-teal-archive)_22%,transparent)] focus:outline-none disabled:opacity-50"
             />
             <button
               type="submit"
               disabled={!readerBook || !question.trim()}
               aria-label="发送问题"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-archive text-white hover:bg-teal-deep disabled:opacity-45 cursor-pointer"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-teal-archive text-white transition-[background-color,transform,opacity] duration-200 hover:bg-teal-deep active:scale-90 disabled:bg-ink/[0.15] disabled:opacity-100 cursor-pointer"
             >
-              <Send size={14} />
+              <ArrowUp size={17} strokeWidth={2.6} />
             </button>
           </form>
         </div>
@@ -328,13 +320,13 @@ export function InspectorPanel({
         <button
           type="button"
           onClick={() => onTabChange("assistant")}
-          className="flex h-10 shrink-0 items-center justify-between border-t border-line bg-paper/70 px-4 text-xs font-medium text-teal-archive transition-colors hover:bg-teal-soft/55 cursor-pointer"
+          className="group m-3 mt-0 flex h-11 shrink-0 items-center justify-between rounded-full bg-ink/[0.05] pl-4 pr-3 text-[13px] font-medium text-teal-archive transition-[background-color,transform] duration-200 hover:bg-ink/[0.08] active:scale-[0.98] cursor-pointer"
         >
           <span className="inline-flex items-center gap-1.5">
             <Sparkles size={14} />
             <span>询问本书助手</span>
           </span>
-          <span className="font-mono text-[10px] text-ink-subtle">第 {chapter} 章内</span>
+          <span className="tabular-nums text-[10px] text-ink-subtle">第 {chapter} 章内</span>
         </button>
       )}
     </aside>
@@ -370,7 +362,7 @@ function CharacterDetails({
       <div className="flex items-start gap-3">
         <div
           className={cn(
-            "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border font-serif text-lg font-bold",
+            "flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-b font-display text-[19px] font-semibold text-white shadow-[inset_0_0.5px_0_rgb(255_255_255/0.35),0_2px_6px_rgb(0_0_0/0.12)]",
             groupAvatarTone(character.group),
           )}
         >
@@ -384,38 +376,38 @@ function CharacterDetails({
             <button
               type="button"
               onClick={() => onJumpChapter(character.first_chapter)}
-              className="text-[11px] font-mono text-ink-subtle hover:text-teal-archive cursor-pointer"
+              className="text-[11px] tabular-nums text-ink-subtle hover:text-teal-archive cursor-pointer"
             >
               首次出场：第 {character.first_chapter} 章
             </button>
           </div>
-          <h2 className="mt-1 font-serif text-lg font-bold text-ink">
+          <h2 className="mt-1 font-display text-[20px] font-semibold tracking-tight text-ink">
             {character.name}
           </h2>
           {character.role && (
-            <p className="text-xs text-ink-muted">{character.role}</p>
+            <p className="text-[13px] text-ink-muted">{character.role}</p>
           )}
         </div>
       </div>
 
-      <p className="rounded-xl border border-line bg-paper/65 p-3 text-xs leading-relaxed text-ink">
+      <p className="rounded-2xl bg-ink/[0.035] p-3.5 text-[13px] leading-relaxed text-ink">
         {character.description || "暂无人物档案描述。"}
       </p>
 
       <section className="space-y-2">
         <div className="flex items-center justify-between">
-          <h3 className="text-xs font-bold text-ink">直接关联</h3>
-          <span className="font-mono text-[11px] text-ink-subtle">
+          <h3 className="px-1 text-[12px] font-semibold text-ink-subtle">直接关联</h3>
+          <span className="tabular-nums text-[11px] text-ink-subtle">
             {related.length} 条
           </span>
         </div>
 
         {related.length === 0 ? (
-          <p className="text-xs text-ink-subtle">
+          <p className="px-1 text-[13px] text-ink-subtle">
             截至第 {chapter} 章尚未建立直接人物连线。
           </p>
         ) : (
-          <div className="space-y-1.5">
+          <div className="divide-y divide-line overflow-hidden rounded-2xl bg-ink/[0.035]">
             {related.map((relation) => {
               const otherId =
                 relation.source === character.id
@@ -425,13 +417,13 @@ function CharacterDetails({
               return (
                 <div
                   key={relation.id}
-                  className="rounded-xl border border-line bg-paper/50 p-2.5 transition-colors hover:border-line-strong hover:bg-surface"
+                  className="px-3.5 py-2.5 transition-colors hover:bg-ink/[0.03]"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => onSelectRelation(relation.id)}
-                      className="text-left text-xs font-semibold text-ink hover:text-teal-archive cursor-pointer"
+                      className="text-left text-[13px] font-medium text-ink hover:text-teal-archive cursor-pointer"
                     >
                       {relation.label}
                     </button>
@@ -447,7 +439,7 @@ function CharacterDetails({
                     >
                       → {otherName}
                     </button>
-                    <span className="font-mono text-[10px] text-ink-subtle">
+                    <span className="tabular-nums text-[10px] text-ink-subtle">
                       {relationKindName(relation.kind)} · 第 {relation.first_chapter} 章
                     </span>
                   </div>
@@ -478,7 +470,7 @@ function RelationDetails({
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-archive">
+        <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-teal-archive">
           <GitBranch size={14} />
           <span>人物关系档案</span>
         </span>
@@ -487,40 +479,40 @@ function RelationDetails({
         </Badge>
       </div>
 
-      <div className="rounded-xl border border-line bg-paper/70 p-3.5 text-center space-y-1.5">
+      <div className="rounded-2xl bg-ink/[0.035] px-4 py-5 text-center space-y-2">
         <button
           type="button"
           onClick={() => source && onSelectCharacter(source.id)}
-          className="font-serif text-base font-bold text-ink hover:text-teal-archive cursor-pointer"
+          className="font-display text-[17px] font-semibold text-ink hover:text-teal-archive cursor-pointer"
         >
           {source?.name ?? "未知人物"}
         </button>
-        <div className="text-xs font-medium text-teal-archive">
+        <div className="text-[12px] font-medium text-teal-archive">
           — {relation.label} ({relationKindName(relation.kind)}) —
         </div>
         <button
           type="button"
           onClick={() => target && onSelectCharacter(target.id)}
-          className="font-serif text-base font-bold text-ink hover:text-teal-archive cursor-pointer"
+          className="font-display text-[17px] font-semibold text-ink hover:text-teal-archive cursor-pointer"
         >
           {target?.name ?? "未知人物"}
         </button>
       </div>
 
-      <div className="flex items-center justify-between rounded-lg border border-line bg-surface px-3 py-2 text-xs">
+      <div className="flex items-center justify-between rounded-xl bg-ink/[0.035] px-3.5 py-2.5 text-[13px]">
         <span className="text-ink-muted">首次确立章节</span>
         <button
           type="button"
           onClick={() => onJumpChapter(relation.first_chapter)}
-          className="font-mono font-semibold text-teal-archive hover:underline cursor-pointer"
+          className="tabular-nums font-semibold text-teal-archive hover:underline cursor-pointer"
         >
           第 {relation.first_chapter} 章 ↗
         </button>
       </div>
 
       <section className="space-y-2">
-        <h3 className="text-xs font-bold text-ink">原文证据摘录</h3>
-        <blockquote className="rounded-xl border-l-3 border-teal-archive bg-paper px-3.5 py-3 text-xs leading-relaxed text-ink">
+        <h3 className="px-1 text-[12px] font-semibold text-ink-subtle">原文证据摘录</h3>
+        <blockquote className="rounded-r-2xl rounded-l-[4px] border-l-[3px] border-teal-archive bg-ink/[0.035] px-3.5 py-3 font-serif text-[14px] leading-relaxed text-ink">
           {relation.evidence || "暂无已核验的直接原文引文。"}
         </blockquote>
       </section>

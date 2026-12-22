@@ -36,7 +36,7 @@ export function Dialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-4 backdrop-blur-[6px] animate-overlay-in"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -46,20 +46,20 @@ export function Dialog({
     >
       <div
         className={cn(
-          "w-full max-w-md rounded-xl border border-line-strong bg-surface text-ink shadow-xl overflow-hidden",
+          "w-full max-w-md overflow-hidden rounded-2xl text-ink material-glass animate-dialog-in",
           className,
         )}
       >
         {!hideHeader && (
-          <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4 bg-paper/60">
+          <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-1">
             <div className="min-w-0">
               {title && (
-                <h2 className="font-serif text-base font-bold text-ink">
+                <h2 className="font-display text-[17px] font-semibold text-ink">
                   {title}
                 </h2>
               )}
               {description && (
-                <p className="mt-1 text-xs leading-relaxed text-ink-muted">
+                <p className="mt-1 text-[13px] leading-relaxed text-ink-muted">
                   {description}
                 </p>
               )}
@@ -68,9 +68,9 @@ export function Dialog({
               type="button"
               onClick={onClose}
               aria-label="关闭窗口"
-              className="rounded-md p-1 text-ink-muted hover:bg-paper-muted hover:text-ink cursor-pointer"
+              className="-mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink/[0.06] text-ink-muted transition-colors hover:bg-ink/[0.1] hover:text-ink cursor-pointer"
             >
-              <X size={16} />
+              <X size={14} strokeWidth={2.5} />
             </button>
           </div>
         )}

@@ -146,110 +146,7 @@ export const CharacterGraph = forwardRef<CharacterGraphHandle, CharacterGraphPro
         maxZoom: 2.1,
         wheelSensitivity: 0.25,
         boxSelectionEnabled: false,
-        style: [
-          {
-            selector: "node",
-            style: {
-              "background-color": "#fdfbf7",
-              "border-color": "#868b91",
-              "border-width": 2,
-              width: 58,
-              height: 58,
-              label: "data(label)",
-              color: "#1f2429",
-              "font-family": "Inter, PingFang SC, Noto Sans SC, sans-serif",
-              "font-size": 14,
-              "font-weight": 600,
-              "text-valign": "bottom",
-              "text-margin-y": 8,
-              "text-background-color": "#f7f4ee",
-              "text-background-opacity": 0.94,
-              "text-background-padding": "4px",
-              "text-background-shape": "roundrectangle",
-              "overlay-opacity": 0,
-            },
-          },
-          {
-            selector: "node.is-core",
-            style: {
-              width: 74,
-              height: 74,
-              "border-width": 3.5,
-              "border-color": "#1d6a62",
-              "font-size": 15,
-              "font-weight": 700,
-            },
-          },
-          {
-            selector: ".group-investigator",
-            style: { "background-color": "#e1f0ed", "border-color": "#1d6a62" },
-          },
-          {
-            selector: ".group-victim",
-            style: { "background-color": "#f6e5e3", "border-color": "#a63d33" },
-          },
-          {
-            selector: ".group-family",
-            style: { "background-color": "#e7eef7", "border-color": "#3e5c8a" },
-          },
-          {
-            selector: ".group-staff",
-            style: { "background-color": "#f7eedb", "border-color": "#9e7022" },
-          },
-          {
-            selector: ".group-outsider",
-            style: { "background-color": "#eeeaf5", "border-color": "#6d5d85" },
-          },
-          {
-            selector: "edge",
-            style: {
-              width: 1.75,
-              "line-color": "#9e9689",
-              "target-arrow-color": "#9e9689",
-              "target-arrow-shape": "none",
-              "curve-style": "bezier",
-              label: "data(label)",
-              color: "#5a616a",
-              "font-family": "Inter, PingFang SC, Noto Sans SC, sans-serif",
-              "font-size": 12,
-              "text-background-color": "#f7f4ee",
-              "text-background-opacity": 0.95,
-              "text-background-padding": "3px",
-              "text-rotation": "autorotate",
-              "overlay-opacity": 0,
-            },
-          },
-          { selector: ".kind-family", style: { "line-color": "#3e5c8a" } },
-          { selector: ".kind-conflict", style: { "line-color": "#a63d33", width: 2.3 } },
-          { selector: ".kind-action", style: { "line-color": "#1d6a62" } },
-          { selector: ".kind-testimony", style: { "line-color": "#9e7022" } },
-          { selector: ".kind-suspicion", style: { "line-color": "#6d5d85" } },
-          { selector: ".kind-romantic", style: { "line-color": "#9c526b" } },
-          { selector: ".kind-friendship", style: { "line-color": "#1d6a62" } },
-          { selector: ".kind-professional", style: { "line-color": "#3e5c8a" } },
-          { selector: ".kind-investigation", style: { "line-color": "#1d6a62" } },
-          { selector: ".kind-crime", style: { "line-color": "#a63d33", width: 2.3 } },
-          { selector: ".kind-care", style: { "line-color": "#3e7d73" } },
-          { selector: ".kind-financial", style: { "line-color": "#9e7022" } },
-          { selector: ".kind-medical", style: { "line-color": "#3e5c8a" } },
-          { selector: ".kind-legal", style: { "line-color": "#6d5d85" } },
-          { selector: ".status-inferred", style: { "line-style": "dashed" } },
-          { selector: ".status-disputed", style: { "line-style": "dotted", width: 2.6 } },
-          {
-            selector: ".is-selected",
-            style: {
-              "border-width": 4,
-              "border-color": "#1f2429",
-              "z-index": 20,
-            },
-          },
-          {
-            selector: "edge.is-selected",
-            style: { width: 3.8, "line-color": "#1f2429", "z-index": 20 },
-          },
-          { selector: ".is-hovered", style: { "border-width": 3.5, "z-index": 15 } },
-          { selector: ".is-muted", style: { opacity: 0.16 } },
-        ],
+        style: buildGraphStyle(currentGraphPalette()),
       });
 
       graph.on("tap", "node", (event) =>
@@ -284,7 +181,15 @@ export const CharacterGraph = forwardRef<CharacterGraphHandle, CharacterGraphPro
       });
       observer.observe(containerRef.current);
 
+      // 跟随系统浅色 / 深色外观实时切换画布配色
+      const scheme = window.matchMedia("(prefers-color-scheme: dark)");
+      const applyScheme = () => {
+        graph.style(buildGraphStyle(currentGraphPalette()));
+      };
+      scheme.addEventListener("change", applyScheme);
+
       return () => {
+        scheme.removeEventListener("change", applyScheme);
         observer.disconnect();
         graph.destroy();
         graphRef.current = null;
@@ -399,13 +304,13 @@ export const CharacterGraph = forwardRef<CharacterGraphHandle, CharacterGraphPro
 
         {/* 右下角悬浮画布控制条 */}
         {nodeCount > 0 && (
-          <div className="absolute right-3 bottom-3 z-10 flex items-center gap-1 rounded-xl border border-line bg-surface/95 p-1 shadow-md backdrop-blur-sm">
+          <div className="absolute right-4 bottom-4 z-10 flex items-center gap-0.5 rounded-full p-1 material-glass">
             <button
               type="button"
               onClick={() => zoomBy(1.22)}
               title="放大画布"
               aria-label="放大画布"
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-muted hover:bg-paper-muted hover:text-ink cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center rounded-full text-ink-muted transition-[background-color,color,transform] duration-200 hover:bg-ink/[0.07] hover:text-ink active:scale-90 cursor-pointer"
             >
               <Plus size={14} />
             </button>
@@ -414,17 +319,17 @@ export const CharacterGraph = forwardRef<CharacterGraphHandle, CharacterGraphPro
               onClick={() => zoomBy(0.82)}
               title="缩小画布"
               aria-label="缩小画布"
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-muted hover:bg-paper-muted hover:text-ink cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center rounded-full text-ink-muted transition-[background-color,color,transform] duration-200 hover:bg-ink/[0.07] hover:text-ink active:scale-90 cursor-pointer"
             >
               <Minus size={14} />
             </button>
-            <span className="mx-0.5 h-4 w-px bg-line" />
+            <span className="mx-1 h-4 w-px bg-line-strong" />
             <button
               type="button"
               onClick={focusSelected}
               title="聚焦选中人物"
               aria-label="聚焦选中人物"
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-muted hover:bg-paper-muted hover:text-teal-archive cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center rounded-full text-ink-muted transition-[background-color,color,transform] duration-200 hover:bg-ink/[0.07] hover:text-teal-archive active:scale-90 cursor-pointer"
             >
               <Focus size={14} />
             </button>
@@ -433,7 +338,7 @@ export const CharacterGraph = forwardRef<CharacterGraphHandle, CharacterGraphPro
               onClick={fitAll}
               title="适配全图"
               aria-label="适配全图"
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-muted hover:bg-paper-muted hover:text-ink cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center rounded-full text-ink-muted transition-[background-color,color,transform] duration-200 hover:bg-ink/[0.07] hover:text-ink active:scale-90 cursor-pointer"
             >
               <Maximize2 size={13} />
             </button>
@@ -442,7 +347,7 @@ export const CharacterGraph = forwardRef<CharacterGraphHandle, CharacterGraphPro
               onClick={relayout}
               title="重新排布节点"
               aria-label="重新排布节点"
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-muted hover:bg-paper-muted hover:text-ink cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center rounded-full text-ink-muted transition-[background-color,color,transform] duration-200 hover:bg-ink/[0.07] hover:text-ink active:scale-90 cursor-pointer"
             >
               <RefreshCw size={13} />
             </button>
@@ -452,3 +357,185 @@ export const CharacterGraph = forwardRef<CharacterGraphHandle, CharacterGraphPro
     );
   },
 );
+
+/* —— 图谱配色：Apple 系统色，分别适配浅色 / 深色外观 —— */
+type GraphPalette = {
+  nodeBg: string;
+  nodeBorder: string;
+  label: string;
+  labelBg: string;
+  edge: string;
+  edgeLabel: string;
+  selected: string;
+  groups: Record<"investigator" | "victim" | "family" | "staff" | "outsider", [string, string]>;
+  kinds: Record<string, string>;
+};
+
+const lightGraphPalette: GraphPalette = {
+  nodeBg: "#ffffff",
+  nodeBorder: "#aeaeb2",
+  label: "#1d1d1f",
+  labelBg: "#ffffff",
+  edge: "#c7c7cc",
+  edgeLabel: "#6e6e73",
+  selected: "#0071e3",
+  groups: {
+    investigator: ["#e8f1fc", "#0071e3"],
+    victim: ["#fdeeed", "#ff3b30"],
+    family: ["#efeffc", "#5856d6"],
+    staff: ["#fff4e5", "#ff9500"],
+    outsider: ["#f6eefc", "#af52de"],
+  },
+  kinds: {
+    family: "#5856d6",
+    conflict: "#ff3b30",
+    action: "#0071e3",
+    testimony: "#ff9500",
+    suspicion: "#af52de",
+    romantic: "#ff2d55",
+    friendship: "#34c759",
+    professional: "#32ade6",
+    investigation: "#0071e3",
+    crime: "#ff3b30",
+    care: "#30b0c7",
+    financial: "#ff9500",
+    medical: "#5856d6",
+    legal: "#af52de",
+  },
+};
+
+const darkGraphPalette: GraphPalette = {
+  nodeBg: "#2c2c2e",
+  nodeBorder: "#636366",
+  label: "#f5f5f7",
+  labelBg: "#1c1c1e",
+  edge: "#48484a",
+  edgeLabel: "#aeaeb2",
+  selected: "#0a84ff",
+  groups: {
+    investigator: ["#0a2a4d", "#0a84ff"],
+    victim: ["#3b1513", "#ff453a"],
+    family: ["#1f1e45", "#5e5ce6"],
+    staff: ["#3a2607", "#ff9f0a"],
+    outsider: ["#331a40", "#bf5af2"],
+  },
+  kinds: {
+    family: "#5e5ce6",
+    conflict: "#ff453a",
+    action: "#0a84ff",
+    testimony: "#ff9f0a",
+    suspicion: "#bf5af2",
+    romantic: "#ff375f",
+    friendship: "#30d158",
+    professional: "#64d2ff",
+    investigation: "#0a84ff",
+    crime: "#ff453a",
+    care: "#40c8e0",
+    financial: "#ff9f0a",
+    medical: "#5e5ce6",
+    legal: "#bf5af2",
+  },
+};
+
+function currentGraphPalette(): GraphPalette {
+  if (typeof window === "undefined") return lightGraphPalette;
+  return window.matchMedia("(prefers-color-scheme: dark)").matches
+    ? darkGraphPalette
+    : lightGraphPalette;
+}
+
+const GRAPH_FONT =
+  '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", sans-serif';
+
+function buildGraphStyle(p: GraphPalette): cytoscape.StylesheetJson {
+  return [
+    {
+      selector: "node",
+      style: {
+        "background-color": p.nodeBg,
+        "border-color": p.nodeBorder,
+        "border-width": 2,
+        width: 56,
+        height: 56,
+        label: "data(label)",
+        color: p.label,
+        "font-family": GRAPH_FONT,
+        "font-size": 14,
+        "font-weight": 600,
+        "text-valign": "bottom",
+        "text-margin-y": 8,
+        "text-background-color": p.labelBg,
+        "text-background-opacity": 0.9,
+        "text-background-padding": "4px",
+        "text-background-shape": "roundrectangle",
+        "overlay-opacity": 0,
+        "underlay-color": p.selected,
+        "underlay-opacity": 0,
+        "underlay-padding": 8,
+        "underlay-shape": "ellipse",
+        "transition-property": "border-width, underlay-opacity, opacity",
+        "transition-duration": 220,
+      },
+    },
+    {
+      selector: "node.is-core",
+      style: {
+        width: 72,
+        height: 72,
+        "border-width": 3,
+        "font-size": 15,
+        "font-weight": 700,
+      },
+    },
+    ...(Object.entries(p.groups) as [string, [string, string]][]).map(([group, [bg, border]]) => ({
+      selector: `.group-${group}`,
+      style: { "background-color": bg, "border-color": border },
+    })),
+    {
+      selector: "edge",
+      style: {
+        width: 1.6,
+        "line-color": p.edge,
+        "target-arrow-color": p.edge,
+        "target-arrow-shape": "none",
+        "curve-style": "bezier",
+        label: "data(label)",
+        color: p.edgeLabel,
+        "font-family": GRAPH_FONT,
+        "font-size": 12,
+        "text-background-color": p.labelBg,
+        "text-background-opacity": 0.92,
+        "text-background-padding": "3px",
+        "text-background-shape": "roundrectangle",
+        "text-rotation": "autorotate",
+        "overlay-opacity": 0,
+        "transition-property": "width, line-color, opacity",
+        "transition-duration": 220,
+      },
+    },
+    ...Object.entries(p.kinds).map(([kind, color]) => ({
+      selector: `.kind-${kind}`,
+      style:
+        kind === "conflict" || kind === "crime"
+          ? { "line-color": color, width: 2.2 }
+          : { "line-color": color },
+    })),
+    { selector: ".status-inferred", style: { "line-style": "dashed" } },
+    { selector: ".status-disputed", style: { "line-style": "dotted", width: 2.6 } },
+    {
+      selector: "node.is-selected",
+      style: {
+        "border-width": 3.5,
+        "border-color": p.selected,
+        "underlay-opacity": 0.18,
+        "z-index": 20,
+      },
+    },
+    {
+      selector: "edge.is-selected",
+      style: { width: 3.6, "line-color": p.selected, "z-index": 20 },
+    },
+    { selector: "node.is-hovered", style: { "border-width": 3.5, "underlay-opacity": 0.1, "z-index": 15 } },
+    { selector: ".is-muted", style: { opacity: 0.14 } },
+  ] as cytoscape.StylesheetJson;
+}

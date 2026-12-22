@@ -251,16 +251,16 @@ export default function ImportPage() {
   return (
     <div className="min-h-screen bg-paper">
       <AppHeader />
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8 space-y-6">
-        <header className="flex flex-col gap-4 rounded-2xl border border-line bg-surface p-5 sm:flex-row sm:items-end sm:justify-between sm:p-7">
+      <main className="mx-auto max-w-7xl px-4 pt-8 pb-16 sm:px-6 sm:pt-12 space-y-6">
+        <header className="flex flex-col gap-4 px-1 pt-2 sm:flex-row sm:items-end sm:justify-between animate-rise">
           <div>
-            <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-teal-archive font-semibold">
+            <p className="text-[15px] font-semibold text-teal-archive">
               Archive Import
             </p>
-            <h1 className="mt-1.5 font-serif text-2xl sm:text-3xl font-bold text-ink">
+            <h1 className="mt-1 font-display text-[34px] sm:text-[44px] font-semibold leading-[1.08] tracking-[-0.022em] text-ink">
               上传书籍
             </h1>
-            <p className="mt-1.5 text-sm text-ink-muted">
+            <p className="mt-2.5 text-[15px] sm:text-[17px] leading-relaxed text-ink-muted">
               {user.display_name} · 系统结合封面、序章或目录自动预解析书籍信息，你只需选择私人或公共入库。
             </p>
           </div>
@@ -275,13 +275,13 @@ export default function ImportPage() {
         </header>
 
         <section className="grid grid-cols-1 gap-6 lg:grid-cols-[380px_minmax(0,1fr)] items-start">
-          <div className="rounded-2xl border border-line bg-surface p-5 space-y-4 lg:sticky lg:top-20">
+          <div className="rounded-2xl p-5 space-y-4 lg:sticky lg:top-20 apple-card">
             <div className="flex items-center gap-2.5">
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-teal-soft font-mono text-xs font-bold text-teal-archive">
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-teal-archive tabular-nums text-xs font-semibold text-white">
                 01
               </span>
               <div>
-                <h2 className="text-sm font-bold text-ink">上传新书</h2>
+                <h2 className="text-[15px] font-semibold text-ink">上传新书</h2>
                 <p className="text-xs text-ink-muted">
                   支持 EPUB / TXT / 文本型 PDF，单文件最大 50 MB
                 </p>
@@ -305,16 +305,16 @@ export default function ImportPage() {
               onDragLeave={() => setDragging(false)}
               onDrop={handleDrop}
               className={cn(
-                "flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-5 py-9 text-center transition-colors",
+                "flex flex-col items-center justify-center rounded-2xl border-2 border-dashed px-5 py-10 text-center transition-[background-color,border-color,transform] duration-300 ease-spring",
                 dragging
                   ? "border-teal-archive bg-teal-soft/45"
-                  : "border-line-strong bg-paper/70 hover:border-teal-archive/60",
+                  : "border-line-strong bg-ink/[0.025] hover:border-teal-archive/60 hover:bg-teal-archive/[0.04]",
               )}
             >
-              <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-line bg-surface text-teal-archive">
+              <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-teal-soft text-teal-archive">
                 <BookOpenText size={22} />
               </div>
-              <strong className="font-serif text-base font-bold text-ink">
+              <strong className="font-display text-base font-semibold text-ink">
                 拖入小说文件
               </strong>
               <span className="mt-1 text-xs text-ink-muted">
@@ -332,13 +332,13 @@ export default function ImportPage() {
             </div>
 
             {selectedFile && (
-              <div className="flex items-center gap-3 rounded-xl border border-teal-archive/30 bg-teal-soft/40 px-3.5 py-2.5">
+              <div className="flex items-center gap-3 rounded-xl px-3.5 py-2.5 bg-teal-soft">
                 <FileText size={18} className="shrink-0 text-teal-archive" />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-xs font-semibold text-ink">
                     {selectedFile.name}
                   </div>
-                  <div className="font-mono text-[11px] text-ink-muted">
+                  <div className="tabular-nums text-[11px] text-ink-muted">
                     {formatBytes(selectedFile.size)}
                   </div>
                 </div>
@@ -347,7 +347,7 @@ export default function ImportPage() {
                   title="移除文件"
                   aria-label="移除文件"
                   onClick={() => setSelectedFile(null)}
-                  className="rounded p-1 text-ink-muted hover:bg-surface hover:text-ink cursor-pointer"
+                  className="flex h-6 w-6 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-ink/[0.08] hover:text-ink cursor-pointer"
                 >
                   <X size={15} />
                 </button>
@@ -357,7 +357,7 @@ export default function ImportPage() {
             {error && (
               <p
                 role="alert"
-                className="flex items-center gap-2 rounded-lg border border-crimson/30 bg-crimson-soft px-3 py-2 text-xs text-crimson"
+                className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs text-crimson bg-crimson-soft"
               >
                 <AlertCircle size={14} className="shrink-0" />
                 <span>{error}</span>
@@ -383,11 +383,11 @@ export default function ImportPage() {
           <div className="space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-paper-muted font-mono text-xs font-bold text-ink">
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-ink/[0.08] tabular-nums text-xs font-semibold text-ink">
                   02
                 </span>
                 <div>
-                  <h2 className="text-sm font-bold text-ink">上传与入库进度</h2>
+                  <h2 className="text-[15px] font-semibold text-ink">上传与入库进度</h2>
                   <p className="text-xs text-ink-muted">
                     共 {imports.length} 条上传记录
                   </p>
@@ -569,17 +569,17 @@ function ImportRecord({
   };
 
   return (
-    <article className="rounded-2xl border border-line bg-surface p-5 space-y-4 shadow-2xs">
+    <article className="rounded-2xl p-5 space-y-4 apple-card">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-3 min-w-0">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-paper text-teal-archive">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-teal-archive bg-ink/[0.035]">
             <FileText size={17} />
           </span>
           <div className="min-w-0">
-            <h3 className="font-serif text-base font-bold text-ink truncate">
+            <h3 className="font-display text-base font-semibold text-ink truncate">
               {item.detected_title || item.original_name}
             </h3>
-            <p className="mt-0.5 font-mono text-[11px] text-ink-muted">
+            <p className="mt-0.5 tabular-nums text-[11px] text-ink-muted">
               {item.source_format.toUpperCase()} · {formatBytes(item.size_bytes)}
             </p>
           </div>
@@ -592,7 +592,7 @@ function ImportRecord({
       </header>
 
       <div className="flex items-center gap-3" aria-label={`解析进度 ${item.progress}%`}>
-        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-paper-muted">
+        <div className="h-1 flex-1 overflow-hidden rounded-full bg-ink/[0.07]">
           <div
             className={cn(
               "h-full rounded-full transition-all duration-500",
@@ -605,7 +605,7 @@ function ImportRecord({
             style={{ width: `${item.progress}%` }}
           />
         </div>
-        <span className="font-mono text-xs font-semibold tabular-nums text-ink-muted">
+        <span className="text-xs font-semibold tabular-nums text-ink-muted">
           {item.progress}%
         </span>
       </div>
@@ -623,7 +623,7 @@ function ImportRecord({
 
       {/* 按需加载低置信度章节结构复核 */}
       {item.structure_requires_review && (
-        <div className="rounded-xl border border-amber-archive/30 bg-amber-soft/35 p-4 space-y-3">
+        <div className="rounded-xl p-4 space-y-3 bg-amber-soft">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex items-start gap-2.5 flex-1 min-w-52">
               <AlertCircle
@@ -631,7 +631,7 @@ function ImportRecord({
                 className="mt-0.5 shrink-0 text-amber-archive"
               />
               <div>
-                <strong className="text-sm font-bold text-ink">
+                <strong className="text-[15px] font-semibold text-ink">
                   请复核章节结构
                 </strong>
                 <p className="mt-0.5 text-xs leading-relaxed text-ink-muted">
@@ -690,10 +690,10 @@ function ImportRecord({
                 return (
                   <div
                     key={`${draft.segments.map((part) => `${part.source_number}:${part.start_block}-${part.end_block}`).join("+")}:${index}`}
-                    className="rounded-xl border border-line bg-surface p-3 space-y-2.5"
+                    className="rounded-2xl p-3 space-y-2.5 apple-card"
                   >
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[32px_1fr_1fr] items-end">
-                      <span className="font-mono text-xs font-bold text-ink-subtle pb-2">
+                      <span className="tabular-nums text-xs font-semibold text-ink-subtle pb-2">
                         #{index + 1}
                       </span>
                       <label className="space-y-1 text-xs">
@@ -703,7 +703,7 @@ function ImportRecord({
                           onChange={(event) =>
                             updateDraft(index, { title: event.target.value })
                           }
-                          className="h-8.5 w-full rounded-lg border border-line bg-paper/60 px-2.5 text-xs text-ink focus:border-teal-archive focus:bg-surface focus:outline-none"
+                          className="h-8.5 w-full rounded-lg px-2.5 text-xs text-ink apple-field"
                         />
                       </label>
                       <label className="space-y-1 text-xs">
@@ -719,7 +719,7 @@ function ImportRecord({
                                 .filter(Boolean),
                             })
                           }
-                          className="h-8.5 w-full rounded-lg border border-line bg-paper/60 px-2.5 text-xs text-ink focus:border-teal-archive focus:bg-surface focus:outline-none"
+                          className="h-8.5 w-full rounded-lg px-2.5 text-xs text-ink apple-field"
                         />
                       </label>
                     </div>
@@ -788,11 +788,11 @@ function ImportRecord({
       {/* AI 预解析结果与入库选择 */}
       {awaiting && (
         <div className="border-t border-line pt-4 space-y-4">
-          <div className="rounded-xl border border-line bg-paper/80 p-4 space-y-3">
+          <div className="rounded-xl p-4 space-y-3 bg-ink/[0.035]">
             <div className="flex items-start gap-2">
               <Sparkles size={15} className="mt-0.5 shrink-0 text-teal-archive" />
               <div>
-                <strong className="text-xs font-bold text-ink">
+                <strong className="text-xs font-semibold text-ink">
                   AI 预解析结果
                 </strong>
                 <p className="text-[11px] text-ink-muted">
@@ -828,7 +828,7 @@ function ImportRecord({
               </div>
               <div>
                 <dt className="text-[11px] text-ink-subtle">ISBN</dt>
-                <dd className="mt-0.5 font-mono text-ink">
+                <dd className="mt-0.5 tabular-nums text-ink">
                   {item.isbn || "未识别"}
                 </dd>
               </div>
@@ -853,10 +853,10 @@ function ImportRecord({
                   setError("");
                 }}
                 className={cn(
-                  "flex flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition-all cursor-pointer",
+                  "flex flex-col items-start gap-1 rounded-2xl p-4 text-left transition-all duration-200 cursor-pointer",
                   visibility === "private"
-                    ? "border-teal-archive bg-teal-soft/55 ring-1 ring-teal-archive/30"
-                    : "border-line bg-surface hover:border-line-strong",
+                    ? "bg-teal-soft shadow-[0_0_0_2px_var(--color-teal-archive)]"
+                    : "bg-ink/[0.035] hover:bg-ink/[0.06]",
                 )}
               >
                 <div className="flex items-center gap-2 font-semibold text-sm text-ink">
@@ -875,10 +875,10 @@ function ImportRecord({
                   setError("");
                 }}
                 className={cn(
-                  "flex flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition-all cursor-pointer",
+                  "flex flex-col items-start gap-1 rounded-2xl p-4 text-left transition-all duration-200 cursor-pointer",
                   visibility === "public"
-                    ? "border-teal-archive bg-teal-soft/55 ring-1 ring-teal-archive/30"
-                    : "border-line bg-surface hover:border-line-strong",
+                    ? "bg-teal-soft shadow-[0_0_0_2px_var(--color-teal-archive)]"
+                    : "bg-ink/[0.035] hover:bg-ink/[0.06]",
                 )}
               >
                 <div className="flex items-center gap-2 font-semibold text-sm text-ink">
@@ -915,7 +915,7 @@ function ImportRecord({
       )}
 
       {item.work_id && (
-        <div className="flex flex-col gap-3 rounded-xl border border-teal-archive/25 bg-teal-soft/45 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 rounded-xl p-3.5 sm:flex-row sm:items-center sm:justify-between bg-teal-soft">
           <div className="flex items-start gap-2.5">
             <CheckCircle2
               size={16}
@@ -943,7 +943,7 @@ function ImportRecord({
       )}
 
       {item.status === "failed" && (
-        <p className="flex items-center gap-2 rounded-xl border border-crimson/30 bg-crimson-soft px-3.5 py-2.5 text-xs text-crimson">
+        <p className="flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs text-crimson bg-crimson-soft">
           <AlertCircle size={14} className="shrink-0" />
           <span>{item.error || "无法解析该文件"}</span>
         </p>

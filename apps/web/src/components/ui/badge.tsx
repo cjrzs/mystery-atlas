@@ -4,20 +4,23 @@ import { cn } from "@/lib/cn";
 export type BadgeTone =
   | "neutral"
   | "teal"
+  | "green"
   | "crimson"
   | "indigo"
   | "amber"
   | "violet"
   | "ink";
 
+/* Apple 风格标签：胶囊外形、无描边、系统色浅底 + 同色文字 */
 const toneClasses: Record<BadgeTone, string> = {
-  neutral: "bg-paper-muted text-ink-muted border-line",
-  teal: "bg-teal-soft text-teal-archive border-teal-archive/20",
-  crimson: "bg-crimson-soft text-crimson border-crimson/20",
-  indigo: "bg-indigo-soft text-indigo-archive border-indigo-archive/20",
-  amber: "bg-amber-soft text-amber-archive border-amber-archive/25",
-  violet: "bg-violet-soft text-violet-archive border-violet-archive/20",
-  ink: "bg-ink text-paper border-ink",
+  neutral: "bg-ink/[0.06] text-ink-muted",
+  teal: "bg-teal-soft text-teal-archive",
+  green: "bg-green-soft text-green-archive",
+  crimson: "bg-crimson-soft text-crimson",
+  indigo: "bg-indigo-soft text-indigo-archive",
+  amber: "bg-amber-soft text-amber-archive",
+  violet: "bg-violet-soft text-violet-archive",
+  ink: "bg-ink text-paper",
 };
 
 export function Badge({
@@ -28,7 +31,7 @@ export function Badge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium leading-tight whitespace-nowrap",
+        "inline-flex items-center gap-1 rounded-full border border-transparent px-2 py-0.5 text-[11px] font-medium leading-tight whitespace-nowrap",
         toneClasses[tone],
         className,
       )}

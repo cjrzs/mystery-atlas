@@ -127,7 +127,7 @@ export function AccountButton({ compact = false }: { compact?: boolean }) {
     return (
       <span
         className={cn(
-          "inline-block animate-pulse rounded-lg bg-paper-muted",
+          "inline-block skeleton-shimmer animate-shimmer rounded-full",
           compact ? "h-8 w-8" : "h-8 w-20",
         )}
       />
@@ -139,8 +139,8 @@ export function AccountButton({ compact = false }: { compact?: boolean }) {
       <Link
         href="/login"
         className={cn(
-          "inline-flex items-center justify-center gap-1.5 rounded-lg border border-line-strong bg-surface font-medium text-ink transition-colors hover:border-teal-archive hover:text-teal-archive",
-          compact ? "h-8 px-2.5 text-xs" : "h-8.5 px-3.5 text-xs",
+          "inline-flex items-center justify-center gap-1.5 rounded-full bg-teal-archive font-medium text-white transition-[background-color,transform] duration-200 hover:bg-teal-deep active:scale-[0.96]",
+          compact ? "h-8 px-3 text-xs" : "h-8 px-3.5 text-[13px]",
         )}
       >
         <UserRound size={14} />
@@ -158,16 +158,16 @@ export function AccountButton({ compact = false }: { compact?: boolean }) {
         aria-expanded={open}
         aria-haspopup="menu"
         className={cn(
-          "inline-flex items-center gap-2 rounded-lg border border-line bg-surface transition-colors hover:border-line-strong hover:bg-paper-muted/70 cursor-pointer",
-          compact ? "h-8 px-1.5" : "h-8.5 pl-1.5 pr-2.5",
+          "inline-flex items-center gap-2 rounded-full transition-[background-color,transform] duration-200 hover:bg-ink/[0.06] active:scale-[0.97] cursor-pointer",
+          compact ? "h-8 px-1" : "h-8 pl-1 pr-2.5",
         )}
       >
-        <span className="flex h-6 w-6 items-center justify-center rounded-md bg-teal-archive text-xs font-bold text-white">
+        <span className="flex h-6.5 w-6.5 items-center justify-center rounded-full bg-gradient-to-b from-[#5ac8fa] to-teal-archive text-xs font-semibold text-white shadow-[inset_0_0.5px_0_rgb(255_255_255/0.35)]">
           {user.display_name.slice(0, 1).toUpperCase()}
         </span>
         {!compact && (
           <>
-            <span className="max-w-28 truncate text-xs font-semibold text-ink">
+            <span className="max-w-28 truncate text-[13px] font-medium text-ink">
               {user.display_name}
             </span>
             <ChevronDown
@@ -184,10 +184,10 @@ export function AccountButton({ compact = false }: { compact?: boolean }) {
       {open && (
         <div
           role="menu"
-          className="absolute right-0 mt-2 w-56 overflow-hidden rounded-xl border border-line-strong bg-surface shadow-xl z-40"
+          className="absolute right-0 mt-2 w-60 origin-top-right overflow-hidden rounded-2xl material-glass z-40 animate-dialog-in"
         >
-          <div className="border-b border-line bg-paper/70 px-3.5 py-3">
-            <div className="truncate text-sm font-bold text-ink">
+          <div className="border-b border-line/70 px-4 py-3">
+            <div className="truncate text-sm font-semibold text-ink">
               {user.display_name}
             </div>
             <div className="truncate text-xs text-ink-muted">{user.email}</div>
@@ -196,7 +196,7 @@ export function AccountButton({ compact = false }: { compact?: boolean }) {
             <Link
               href="/?scope=private"
               onClick={() => setOpen(false)}
-              className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-ink hover:bg-paper-muted"
+              className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-ink transition-colors hover:bg-teal-archive hover:text-white [&:hover_svg]:text-white"
             >
               <FolderLock size={14} className="text-amber-archive" />
               <span>我的私人档案</span>
@@ -204,7 +204,7 @@ export function AccountButton({ compact = false }: { compact?: boolean }) {
             <Link
               href="/library/import"
               onClick={() => setOpen(false)}
-              className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-ink hover:bg-paper-muted"
+              className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-ink transition-colors hover:bg-teal-archive hover:text-white [&:hover_svg]:text-white"
             >
               <BookUp size={14} className="text-teal-archive" />
               <span>上传书籍</span>
@@ -212,20 +212,20 @@ export function AccountButton({ compact = false }: { compact?: boolean }) {
             <Link
               href="/maintenance"
               onClick={() => setOpen(false)}
-              className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-ink hover:bg-paper-muted"
+              className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-ink transition-colors hover:bg-teal-archive hover:text-white [&:hover_svg]:text-white"
             >
               <Wrench size={14} className="text-indigo-archive" />
               <span>档案维护中心</span>
             </Link>
           </div>
-          <div className="border-t border-line p-1.5">
+          <div className="border-t border-line/70 p-1.5">
             <button
               type="button"
               onClick={() => {
                 setOpen(false);
                 void logout();
               }}
-              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-crimson hover:bg-crimson-soft cursor-pointer"
+              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-crimson transition-colors hover:bg-crimson/10 cursor-pointer"
             >
               <LogOut size={14} />
               <span>退出登录</span>

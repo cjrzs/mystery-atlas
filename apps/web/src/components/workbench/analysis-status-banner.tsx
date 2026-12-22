@@ -45,12 +45,12 @@ export function AnalysisStatusBanner({
     <div
       aria-live="polite"
       className={cn(
-        "shrink-0 border-b border-line px-4 py-2.5 text-xs transition-colors",
+        "mx-3 mb-2 shrink-0 rounded-2xl px-4 py-2.5 text-[12px] transition-colors duration-300",
         isFailed
-          ? "bg-crimson-soft/55"
+          ? "bg-crimson-soft"
           : isRunning
-            ? "bg-amber-soft/45"
-            : "bg-surface/80",
+            ? "bg-amber-soft"
+            : "apple-card",
       )}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -60,7 +60,7 @@ export function AnalysisStatusBanner({
           ) : isFailed ? (
             <AlertCircle size={14} className="shrink-0 text-crimson" />
           ) : isCompleted ? (
-            <CheckCircle2 size={14} className="shrink-0 text-teal-archive" />
+            <CheckCircle2 size={14} className="shrink-0 text-green-archive" />
           ) : null}
           <span className="font-semibold text-ink">{statusText}</span>
           <span className="hidden sm:inline text-ink-subtle">·</span>
@@ -74,7 +74,7 @@ export function AnalysisStatusBanner({
             analysis.can_manage_retry && (
               <Link
                 href="/library/import"
-                className="rounded-md border border-amber-archive/35 bg-surface px-2.5 py-1 text-[11px] font-semibold text-amber-archive hover:bg-amber-soft"
+                className="rounded-full bg-amber-archive/12 px-3 py-1 text-[12px] font-medium text-amber-archive transition-colors hover:bg-amber-archive/20"
               >
                 复核章节结构
               </Link>
@@ -87,26 +87,26 @@ export function AnalysisStatusBanner({
                 type="button"
                 disabled={retrying}
                 onClick={onRetry}
-                className="inline-flex items-center gap-1 rounded-md border border-crimson/35 bg-surface px-2.5 py-1 text-[11px] font-semibold text-crimson hover:bg-crimson hover:text-white disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-full bg-crimson/10 px-3 py-1 text-[12px] font-medium text-crimson transition-colors hover:bg-crimson hover:text-white disabled:opacity-50 cursor-pointer"
               >
                 <RotateCw size={12} className={retrying ? "animate-spin" : ""} />
                 <span>{retrying ? "正在重新分析…" : "重新分析"}</span>
               </button>
             )}
-          <strong className="font-mono text-xs tabular-nums text-ink">
+          <strong className="text-xs tabular-nums text-ink">
             {progress}%
           </strong>
         </div>
       </div>
 
-      <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-paper-muted">
+      <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-ink/[0.07]">
         <div
           className={cn(
-            "h-full rounded-full transition-all duration-500",
+            "h-full rounded-full transition-[width] duration-700 ease-out",
             isFailed
               ? "bg-crimson"
               : isCompleted
-                ? "bg-teal-archive"
+                ? "bg-green-archive"
                 : "bg-amber-archive",
           )}
           style={{ width: `${progress}%` }}

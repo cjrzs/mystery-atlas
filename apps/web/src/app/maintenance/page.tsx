@@ -154,16 +154,16 @@ export default function MaintenancePage() {
   return (
     <div className="min-h-screen bg-paper">
       <AppHeader />
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8 space-y-6">
-        <header className="flex flex-col gap-4 rounded-2xl border border-line bg-surface p-5 sm:flex-row sm:items-end sm:justify-between sm:p-7">
+      <main className="mx-auto max-w-7xl px-4 pt-8 pb-16 sm:px-6 sm:pt-12 space-y-6">
+        <header className="flex flex-col gap-4 px-1 pt-2 sm:flex-row sm:items-end sm:justify-between animate-rise">
           <div>
-            <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-teal-archive font-semibold">
+            <p className="text-[15px] font-semibold text-teal-archive">
               Archive Maintenance
             </p>
-            <h1 className="mt-1.5 font-serif text-2xl sm:text-3xl font-bold text-ink">
+            <h1 className="mt-1 font-display text-[34px] sm:text-[44px] font-semibold leading-[1.08] tracking-[-0.022em] text-ink">
               档案维护中心
             </h1>
-            <p className="mt-1.5 text-sm text-ink-muted">
+            <p className="mt-2.5 text-[15px] sm:text-[17px] leading-relaxed text-ink-muted">
               直接修正所负责作品与版本的结构化档案，每次修正自动生成可追溯的版本记录。
             </p>
           </div>
@@ -174,7 +174,7 @@ export default function MaintenancePage() {
         </header>
 
         {error && (
-          <p className="flex items-center gap-2 rounded-xl border border-crimson/30 bg-crimson-soft px-4 py-2.5 text-xs text-crimson">
+          <p className="flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs text-crimson bg-crimson-soft">
             <AlertCircle size={15} />
             <span>{error}</span>
           </p>
@@ -182,47 +182,47 @@ export default function MaintenancePage() {
 
         {/* 维护概览指标 */}
         <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-xl border border-line bg-surface p-4">
+          <div className="rounded-2xl p-4 apple-card">
             <BookOpenText size={17} className="text-teal-archive" />
-            <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-ink">
+            <div className="mt-3 font-display text-[30px] font-semibold leading-none tabular-nums tracking-tight text-ink">
               {overview?.works.length ?? 0}
             </div>
-            <div className="text-xs text-ink-muted">维护作品</div>
+            <div className="mt-1.5 text-[12px] text-ink-muted">维护作品</div>
           </div>
-          <div className="rounded-xl border border-line bg-surface p-4">
+          <div className="rounded-2xl p-4 apple-card">
             <Wrench size={17} className="text-indigo-archive" />
-            <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-ink">
+            <div className="mt-3 font-display text-[30px] font-semibold leading-none tabular-nums tracking-tight text-ink">
               {overview?.editions.length ?? 0}
             </div>
-            <div className="text-xs text-ink-muted">维护版本</div>
+            <div className="mt-1.5 text-[12px] text-ink-muted">维护版本</div>
           </div>
-          <div className="rounded-xl border border-line bg-surface p-4">
+          <div className="rounded-2xl p-4 apple-card">
             <MessageSquareText size={17} className="text-amber-archive" />
-            <div className="mt-2 font-mono text-2xl font-bold tabular-nums text-ink">
+            <div className="mt-3 font-display text-[30px] font-semibold leading-none tabular-nums tracking-tight text-ink">
               {overview?.open_feedback ?? 0}
             </div>
-            <div className="text-xs text-ink-muted">待处理反馈</div>
+            <div className="mt-1.5 text-[12px] text-ink-muted">待处理反馈</div>
           </div>
           {overview?.is_super_admin && (
-            <div className="rounded-xl border border-teal-archive/30 bg-teal-soft/45 p-4">
+            <div className="rounded-2xl p-4 bg-teal-soft">
               <ShieldCheck size={17} className="text-teal-archive" />
-              <div className="mt-2 font-serif text-xl font-bold text-teal-archive">
+              <div className="mt-2 font-display text-xl font-semibold text-teal-archive">
                 全局治理
               </div>
-              <div className="text-xs text-ink-muted">超级管理员权限</div>
+              <div className="mt-1.5 text-[12px] text-ink-muted">超级管理员权限</div>
             </div>
           )}
         </section>
 
         {/* 问题单队列 + 处理区 */}
         <section className="grid grid-cols-1 gap-5 lg:grid-cols-[360px_minmax(0,1fr)] items-start">
-          <aside className="rounded-2xl border border-line bg-surface overflow-hidden">
-            <div className="flex items-center justify-between border-b border-line bg-paper/70 px-4 py-3">
+          <aside className="rounded-2xl overflow-hidden apple-card">
+            <div className="flex items-center justify-between border-b border-line px-4 py-3.5">
               <div className="flex items-center gap-2">
                 <CircleDot size={15} className="text-teal-archive" />
-                <strong className="text-sm font-bold text-ink">反馈队列</strong>
+                <strong className="text-[15px] font-semibold text-ink">反馈队列</strong>
               </div>
-              <span className="font-mono text-xs text-ink-subtle">
+              <span className="tabular-nums text-xs text-ink-subtle">
                 {feedback.length} 条
               </span>
             </div>
@@ -243,7 +243,7 @@ export default function MaintenancePage() {
                       "flex w-full flex-col gap-1.5 px-4 py-3.5 text-left transition-colors cursor-pointer",
                       active
                         ? "bg-teal-soft/55"
-                        : "hover:bg-paper-muted/60",
+                        : "hover:bg-ink/[0.03]",
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -280,22 +280,22 @@ export default function MaintenancePage() {
             </div>
           </aside>
 
-          <section className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
+          <section className="rounded-2xl p-5 sm:p-6 apple-card">
             {!selected ? (
               <EmptyState
                 icon={<Wrench size={20} />}
                 title="选择一条反馈开始处理"
                 description="点击左侧列表中的任意问题单，查看详情并提交修正说明。"
-                className="border-0 bg-transparent py-14"
+                className="ring-0 bg-transparent py-14"
               />
             ) : (
               <div className="space-y-5">
                 <header className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
                   <div>
-                    <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-ink-subtle">
+                    <p className="tabular-nums text-[10px] tracking-normal text-ink-subtle">
                       Feedback Issue
                     </p>
-                    <h2 className="mt-1 font-serif text-xl font-bold text-ink">
+                    <h2 className="mt-1 font-display text-xl font-semibold text-ink">
                       {labelOf(FEEDBACK_ENTITY_LABELS, selected.entity_type)}反馈
                     </h2>
                   </div>
@@ -304,11 +304,11 @@ export default function MaintenancePage() {
                   </Badge>
                 </header>
 
-                <blockquote className="rounded-xl border-l-3 border-teal-archive bg-paper px-4 py-3 text-sm leading-relaxed text-ink">
+                <blockquote className="rounded-r-2xl rounded-l-[4px] border-l-[3px] border-teal-archive bg-ink/[0.035] px-4 py-3 font-serif text-[15px] leading-relaxed text-ink">
                   {selected.content}
                 </blockquote>
 
-                <dl className="grid grid-cols-1 gap-3 rounded-xl border border-line bg-paper/60 p-3.5 text-xs sm:grid-cols-3">
+                <dl className="grid grid-cols-1 gap-3 rounded-xl p-3.5 text-xs sm:grid-cols-3 bg-ink/[0.035]">
                   <div>
                     <dt className="text-[11px] text-ink-subtle">反馈提交者</dt>
                     <dd className="mt-0.5 font-semibold text-ink">
@@ -337,7 +337,7 @@ export default function MaintenancePage() {
                       value={resolution}
                       onChange={(event) => setResolution(event.target.value)}
                       placeholder="说明如何修复该问题，或为什么关闭/标记重复…"
-                      className="w-full rounded-xl border border-line bg-paper/50 p-3 text-sm text-ink placeholder:text-ink-subtle focus:border-teal-archive focus:bg-surface focus:outline-none"
+                      className="w-full rounded-xl p-3 text-sm text-ink placeholder:text-ink-subtle apple-field"
                     />
                   </label>
 
@@ -349,7 +349,7 @@ export default function MaintenancePage() {
                       value={changeSummary}
                       onChange={(event) => setChangeSummary(event.target.value)}
                       placeholder="填写后会作为本次修正的版本记录摘要"
-                      className="h-10 w-full rounded-xl border border-line bg-paper/50 px-3 text-sm text-ink placeholder:text-ink-subtle focus:border-teal-archive focus:bg-surface focus:outline-none"
+                      className="h-10 w-full rounded-xl px-3 text-sm text-ink placeholder:text-ink-subtle apple-field"
                     />
                   </label>
                 </div>
@@ -387,7 +387,7 @@ export default function MaintenancePage() {
                 </div>
 
                 {selected.resolution && (
-                  <div className="flex items-start gap-2 rounded-xl border border-teal-archive/25 bg-teal-soft/45 px-3.5 py-2.5 text-xs text-ink">
+                  <div className="flex items-start gap-2 rounded-xl px-3.5 py-2.5 text-xs text-ink bg-teal-soft">
                     <History
                       size={14}
                       className="mt-0.5 shrink-0 text-teal-archive"

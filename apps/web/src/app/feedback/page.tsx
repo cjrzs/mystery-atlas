@@ -155,29 +155,29 @@ function FeedbackContent() {
   return (
     <div className="min-h-screen bg-paper">
       <AppHeader />
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8 space-y-6">
-        <header className="rounded-2xl border border-line bg-surface p-5 sm:p-7">
-          <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-teal-archive font-semibold">
+      <main className="mx-auto max-w-7xl px-4 pt-8 pb-16 sm:px-6 sm:pt-12 space-y-6">
+        <header className="px-1 pt-2 animate-rise">
+          <p className="text-[15px] font-semibold text-teal-archive">
             Public Feedback
           </p>
-          <h1 className="mt-1.5 font-serif text-2xl sm:text-3xl font-bold text-ink">
+          <h1 className="mt-1 font-display text-[34px] sm:text-[44px] font-semibold leading-[1.08] tracking-[-0.022em] text-ink">
             {workId ? "反馈档案内容" : "反馈网站与功能问题"}
           </h1>
-          <p className="mt-2 text-xs text-ink-muted">
+          <p className="mt-2.5 text-[15px] sm:text-[17px] leading-relaxed text-ink-muted">
             反馈会公开展示，请不要写出当前章节之后的剧情或最终答案。
           </p>
         </header>
 
         <section className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_380px] items-start">
           {/* 提交表单 */}
-          <div className="rounded-2xl border border-line bg-surface p-5 sm:p-6 space-y-4">
+          <div className="rounded-2xl p-5 sm:p-6 space-y-4 apple-card">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <label className="space-y-1.5 text-xs">
                 <span className="font-semibold text-ink">反馈类型</span>
                 <select
                   value={category}
                   onChange={(event) => setCategory(event.target.value)}
-                  className="h-10 w-full rounded-xl border border-line bg-paper/60 px-3 text-sm text-ink focus:border-teal-archive focus:bg-surface focus:outline-none"
+                  className="h-10 w-full rounded-xl px-3 text-sm text-ink apple-field"
                 >
                   <option value="content">内容错误</option>
                   <option value="version">版本或正文</option>
@@ -190,7 +190,7 @@ function FeedbackContent() {
                 <select
                   value={entityType}
                   onChange={(event) => setEntityType(event.target.value)}
-                  className="h-10 w-full rounded-xl border border-line bg-paper/60 px-3 text-sm text-ink focus:border-teal-archive focus:bg-surface focus:outline-none"
+                  className="h-10 w-full rounded-xl px-3 text-sm text-ink apple-field"
                 >
                   <option value="work">作品档案</option>
                   <option value="person">人物</option>
@@ -209,7 +209,7 @@ function FeedbackContent() {
                   value={chapter}
                   onChange={(event) => setChapter(event.target.value)}
                   placeholder="无剧透可留空"
-                  className="h-10 w-full rounded-xl border border-line bg-paper/60 px-3 text-sm text-ink placeholder:text-ink-subtle focus:border-teal-archive focus:bg-surface focus:outline-none"
+                  className="h-10 w-full rounded-xl px-3 text-sm text-ink placeholder:text-ink-subtle apple-field"
                 />
               </label>
             </div>
@@ -224,7 +224,7 @@ function FeedbackContent() {
                   setSent(false);
                 }}
                 placeholder="请说明具体哪里有误，并尽量附上原文段落或位置线索。不要包含后续剧透。"
-                className="w-full rounded-xl border border-line bg-paper/60 p-3.5 text-sm leading-relaxed text-ink placeholder:text-ink-subtle focus:border-teal-archive focus:bg-surface focus:outline-none"
+                className="w-full rounded-xl p-3.5 text-sm leading-relaxed text-ink placeholder:text-ink-subtle apple-field"
               />
             </label>
 
@@ -236,7 +236,7 @@ function FeedbackContent() {
             )}
 
             {sent && (
-              <p className="flex items-center gap-1.5 rounded-xl border border-teal-archive/25 bg-teal-soft/50 px-3.5 py-2 text-xs font-medium text-teal-archive">
+              <p className="flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium text-teal-archive bg-teal-soft">
                 <CheckCircle2 size={14} />
                 <span>反馈已提交给对应维护者，感谢你完善档案质量！</span>
               </p>
@@ -254,11 +254,11 @@ function FeedbackContent() {
           </div>
 
           {/* 相似反馈对照 */}
-          <aside className="rounded-2xl border border-line bg-surface overflow-hidden">
-            <div className="flex items-center gap-2 border-b border-line bg-paper/70 px-4 py-3">
+          <aside className="rounded-2xl overflow-hidden apple-card">
+            <div className="flex items-center gap-2 border-b border-line px-4 py-3.5">
               <MessageSquareText size={15} className="text-teal-archive" />
               <div>
-                <strong className="block text-sm font-bold text-ink">
+                <strong className="block text-[15px] font-semibold text-ink">
                   已有相似反馈
                 </strong>
                 <span className="text-[11px] text-ink-muted">
@@ -271,7 +271,7 @@ function FeedbackContent() {
               {existing.slice(0, 8).map((item) => (
                 <article
                   key={item.id}
-                  className="rounded-xl border border-line bg-paper/55 p-3.5 space-y-2"
+                  className="rounded-xl p-3.5 space-y-2 bg-ink/[0.035]"
                 >
                   <header className="flex items-center justify-between gap-2 text-[11px]">
                     <span className="font-medium text-ink-muted">

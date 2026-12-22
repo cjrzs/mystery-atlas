@@ -295,57 +295,46 @@ export function ArchiveBrowser({
   );
 
   return (
-    <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 sm:py-8">
+    <main className="relative mx-auto w-full max-w-7xl px-4 pb-16 pt-8 sm:px-6 sm:pt-12">
+      <div
+        aria-hidden="true"
+        className="hero-aurora pointer-events-none absolute inset-x-0 -top-14 -z-0 h-[420px] opacity-90 blur-2xl"
+      />
       {/* 档案馆卷首抬头 */}
-      <section className="relative overflow-hidden rounded-2xl border border-line bg-surface px-5 py-6 sm:px-8 sm:py-7 shadow-2xs">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -right-12 -top-12 h-48 w-48 rounded-full bg-teal-soft/45 blur-2xl"
-        />
-        <div className="relative flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-          <div className="max-w-2xl">
-            <div className="inline-flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.2em] text-teal-archive font-semibold">
-              <span>Mystery Archive</span>
+      <section className="relative">
+        <div className="flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
+          <div className="max-w-2xl animate-rise">
+            <div className="text-[15px] font-semibold text-teal-archive">
+              Mystery Archive
             </div>
-            <h1 className="mt-2 font-serif text-2xl sm:text-3xl font-bold tracking-tight text-ink">
+            <h1 className="mt-1.5 font-display text-[40px] sm:text-[52px] font-semibold leading-[1.05] tracking-[-0.025em] text-ink">
               档案库
             </h1>
-            <p className="mt-2 text-sm leading-relaxed text-ink-muted">
+            <p className="mt-3 text-[17px] sm:text-[19px] leading-relaxed text-ink-muted">
               阅读原文，同时追踪人物、案件、关系与线索。
             </p>
           </div>
 
-          <div
-            className="grid grid-cols-3 gap-2.5 sm:gap-3 lg:min-w-80"
+          <dl
+            className="grid grid-cols-3 divide-x divide-line rounded-2xl apple-card px-2 py-4 sm:px-3 lg:min-w-[380px] animate-rise [animation-delay:80ms]"
             aria-label="档案统计"
           >
-            <div className="rounded-xl border border-line bg-paper/70 px-3.5 py-2.5">
-              <div className="font-mono text-xl font-bold tabular-nums text-ink">
-                {publicLoading ? "—" : publicWorks.length}
-              </div>
-              <div className="mt-0.5 text-[11px] text-ink-muted">公共卷宗</div>
-            </div>
-            <div className="rounded-xl border border-line bg-paper/70 px-3.5 py-2.5">
-              <div className="font-mono text-xl font-bold tabular-nums text-ink">
-                {user ? privateItems.length : "—"}
-              </div>
-              <div className="mt-0.5 text-[11px] text-ink-muted">私人书架</div>
-            </div>
-            <div className="rounded-xl border border-line bg-paper/70 px-3.5 py-2.5">
-              <div className="font-mono text-xl font-bold tabular-nums text-teal-archive">
-                {publicLoading ? "—" : totalClues}
-              </div>
-              <div className="mt-0.5 text-[11px] text-ink-muted">线索条目</div>
-            </div>
-          </div>
+            <HeroStat label="公共卷宗" value={publicLoading ? "—" : publicWorks.length} />
+            <HeroStat label="私人书架" value={user ? privateItems.length : "—"} />
+            <HeroStat
+              label="线索条目"
+              value={publicLoading ? "—" : totalClues}
+              accent
+            />
+          </dl>
         </div>
       </section>
 
       {/* 工具与筛选栏 */}
-      <section className="mt-5 space-y-3" aria-label="档案筛选">
+      <section className="relative mt-10 space-y-4" aria-label="档案筛选">
         <div className="archive-toolbar-row flex flex-col gap-3 md:flex-row md:items-center">
           <div
-            className="inline-flex shrink-0 rounded-xl border border-line bg-paper-muted/75 p-1"
+            className="inline-flex shrink-0 rounded-[11px] bg-ink/[0.06] p-[3px]"
             role="tablist"
             aria-label="档案范围"
           >
@@ -357,7 +346,7 @@ export function ArchiveBrowser({
               className={cn(
                 "inline-flex flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer",
                 scope === "public"
-                  ? "bg-surface text-ink shadow-xs"
+                  ? "bg-surface text-ink shadow-[0_0_0_0.5px_rgb(0_0_0/0.04),0_3px_8px_rgb(0_0_0/0.12),0_3px_1px_rgb(0_0_0/0.04)] dark:bg-paper-muted"
                   : "text-ink-muted hover:text-ink",
               )}
             >
@@ -372,22 +361,22 @@ export function ArchiveBrowser({
               className={cn(
                 "inline-flex flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer",
                 scope === "private"
-                  ? "bg-surface text-ink shadow-xs"
+                  ? "bg-surface text-ink shadow-[0_0_0_0.5px_rgb(0_0_0/0.04),0_3px_8px_rgb(0_0_0/0.12),0_3px_1px_rgb(0_0_0/0.04)] dark:bg-paper-muted"
                   : "text-ink-muted hover:text-ink",
               )}
             >
               <FolderLock size={14} className={scope === "private" ? "text-amber-archive" : ""} />
               <span>私人档案</span>
               {user && privateItems.length > 0 && (
-                <span className="ml-0.5 rounded-full bg-paper-muted px-1.5 py-0.2 font-mono text-[10px] tabular-nums text-ink-muted">
+                <span className="ml-0.5 rounded-full bg-ink/[0.08] px-1.5 text-[10px] font-semibold tabular-nums text-ink-muted">
                   {privateItems.length}
                 </span>
               )}
             </button>
           </div>
 
-          <label className="archive-search relative flex flex-1 items-center rounded-xl border border-line bg-surface px-3.5 py-2 transition-colors focus-within:border-teal-archive">
-            <Search size={16} className="shrink-0 text-ink-subtle" />
+          <label className="archive-search relative flex h-10 flex-1 items-center rounded-[11px] bg-ink/[0.06] px-3 transition-[background-color,box-shadow] duration-200 focus-within:bg-surface focus-within:shadow-[0_0_0_1px_var(--color-teal-archive),0_0_0_4px_color-mix(in_srgb,var(--color-teal-archive)_25%,transparent)]">
+            <Search size={16} strokeWidth={2.2} className="shrink-0 text-ink-subtle" />
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -396,16 +385,16 @@ export function ArchiveBrowser({
                   ? "筛选公共书名、作者或诡计标签…"
                   : "筛选私人书架中的书名、作者或标签…"
               }
-              className="ml-2.5 w-full bg-transparent text-sm text-ink placeholder:text-ink-subtle focus:outline-none"
+              className="ml-2 w-full bg-transparent text-[15px] text-ink placeholder:text-ink-subtle focus:outline-none"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => setQuery("")}
                 aria-label="清空筛选词"
-                className="rounded p-0.5 text-ink-subtle hover:bg-paper-muted hover:text-ink cursor-pointer"
+                className="flex h-5 w-5 items-center justify-center rounded-full bg-ink/[0.2] text-surface transition-colors hover:bg-ink/[0.3] cursor-pointer"
               >
-                <X size={14} />
+                <X size={11} strokeWidth={3} />
               </button>
             )}
           </label>
@@ -413,7 +402,7 @@ export function ArchiveBrowser({
           {user && (
             <Link
               href="/library/import"
-              className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-teal-archive px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-teal-deep"
+              className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-full bg-teal-archive px-5 text-sm font-medium text-white shadow-[inset_0_0.5px_0_rgb(255_255_255/0.25),0_1px_2px_rgb(0_0_0/0.12)] transition-[background-color,transform] duration-200 hover:bg-teal-deep active:scale-[0.96]"
             >
               <BookUp size={15} />
               <span>上传书籍</span>
@@ -423,10 +412,10 @@ export function ArchiveBrowser({
 
         {/* 标签过滤芯片行 */}
         <div
-          className="flex items-center gap-2 overflow-x-auto pb-1"
+          className="flex items-center gap-1.5 overflow-x-auto pb-1"
           aria-label={scope === "public" ? "公共档案筛选" : "私人档案筛选"}
         >
-          <span className="inline-flex shrink-0 items-center gap-1 text-xs text-ink-subtle">
+          <span className="mr-1 inline-flex shrink-0 items-center gap-1 text-[13px] text-ink-subtle">
             <Filter size={13} />
             <span>分类</span>
           </span>
@@ -445,10 +434,10 @@ export function ArchiveBrowser({
                     : setActivePrivateFilter(filter)
                 }
                 className={cn(
-                  "shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer",
+                  "shrink-0 rounded-full px-3.5 py-1.5 text-[13px] font-medium transition-[background-color,color,transform] duration-200 active:scale-95 cursor-pointer",
                   active
-                    ? "border-ink bg-ink text-paper"
-                    : "border-line bg-surface text-ink-muted hover:border-line-strong hover:text-ink",
+                    ? "bg-ink text-paper"
+                    : "bg-ink/[0.05] text-ink hover:bg-ink/[0.09]",
                 )}
               >
                 {filter}
@@ -458,7 +447,7 @@ export function ArchiveBrowser({
         </div>
 
         {scope === "public" && publicLoadNote && (
-          <div className="flex items-center gap-2 rounded-xl border border-amber-archive/30 bg-amber-soft/75 px-3.5 py-2 text-xs text-amber-archive">
+          <div className="flex items-center gap-2 rounded-xl bg-amber-soft px-3.5 py-2.5 text-[13px] text-amber-archive">
             <AlertTriangle size={14} className="shrink-0" />
             <span>{publicLoadNote}</span>
           </div>
@@ -466,14 +455,14 @@ export function ArchiveBrowser({
       </section>
 
       {/* 内容主体 */}
-      <section className="mt-5">
+      <section className="relative mt-6">
         {scope === "public" ? (
           publicLoading ? (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
               {[0, 1, 2, 3, 4, 5].map((idx) => (
                 <div
                   key={idx}
-                  className="rounded-xl border border-line bg-surface p-5 space-y-3"
+                  className="rounded-2xl apple-card p-5 space-y-3"
                 >
                   <div className="flex gap-3">
                     <Skeleton className="h-12 w-10 shrink-0" />
@@ -516,7 +505,7 @@ export function ArchiveBrowser({
             />
           ) : (
             <div
-              className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3"
+              className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3"
               aria-label="公共作品列表"
             >
               {works.map((work, index) => (
@@ -525,11 +514,11 @@ export function ArchiveBrowser({
             </div>
           )
         ) : loading || privateLoading ? (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
             {[0, 1, 2].map((idx) => (
               <div
                 key={idx}
-                className="rounded-xl border border-line bg-surface p-5 space-y-3"
+                className="rounded-2xl apple-card p-5 space-y-3"
               >
                 <Skeleton className="h-4 w-24" />
                 <Skeleton className="h-5 w-2/3" />
@@ -567,22 +556,23 @@ export function ArchiveBrowser({
           <div className="space-y-5" aria-label="私人档案列表">
             {/* 最近继续阅读高亮横幅 */}
             {latestReading && !query && activePrivateFilter === "全部" && (
-              <div className="flex flex-col gap-4 rounded-2xl border border-teal-archive/25 bg-gradient-to-r from-teal-soft/55 via-surface to-surface p-5 sm:flex-row sm:items-center sm:justify-between">
-                <div className="min-w-0">
-                  <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-teal-archive">
+              <div className="relative flex flex-col gap-4 overflow-hidden rounded-3xl apple-card p-6 sm:flex-row sm:items-center sm:justify-between animate-rise">
+                <div aria-hidden="true" className="hero-aurora pointer-events-none absolute inset-0 opacity-70" />
+                <div className="relative min-w-0">
+                  <div className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-teal-archive">
                     <Sparkles size={13} />
                     <span>最近阅读 · 继续追查</span>
                   </div>
-                  <h2 className="mt-1 font-serif text-lg sm:text-xl font-bold text-ink truncate">
+                  <h2 className="mt-1 font-display text-[22px] sm:text-[26px] font-semibold tracking-tight text-ink truncate">
                     {latestReading.title}
                   </h2>
-                  <p className="mt-1 text-xs text-ink-muted">
+                  <p className="mt-1.5 text-[13px] text-ink-muted">
                     {latestReading.author || "作者待识别"} · 当前停留在第{" "}
-                    <strong className="font-mono text-ink">
+                    <strong className="tabular-nums text-ink">
                       {latestReading.current_chapter}
                     </strong>{" "}
                     章（已完成{" "}
-                    <strong className="font-mono text-teal-archive">
+                    <strong className="tabular-nums text-teal-archive">
                       {Math.round(latestReading.progress * 100)}%
                     </strong>
                     ）
@@ -590,7 +580,7 @@ export function ArchiveBrowser({
                 </div>
                 <Link
                   href={privateItemHref(latestReading)}
-                  className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-teal-archive px-4 text-xs font-semibold text-white shadow-xs hover:bg-teal-deep transition-colors"
+                  className="relative inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-full bg-teal-archive px-5 text-sm font-medium text-white shadow-[inset_0_0.5px_0_rgb(255_255_255/0.25),0_1px_2px_rgb(0_0_0/0.12)] transition-[background-color,transform] duration-200 hover:bg-teal-deep active:scale-[0.96]"
                 >
                   <BookOpen size={15} />
                   <span>回到工作台继续阅读</span>
@@ -643,7 +633,7 @@ export function ArchiveBrowser({
                 />
               )
             ) : (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
                 {personal.map((item) => (
                   <PrivateBookCard
                     key={item.id}
@@ -674,9 +664,9 @@ export function ArchiveBrowser({
       >
         <div className="px-5 py-4">
           {deleteTarget && (
-            <div className="flex items-center justify-between rounded-lg border border-line bg-paper px-3.5 py-2.5">
+            <div className="flex items-center justify-between rounded-xl bg-ink/[0.04] px-3.5 py-3">
               <div className="min-w-0">
-                <div className="truncate font-serif text-sm font-bold text-ink">
+                <div className="truncate font-display text-sm font-semibold text-ink">
                   {deleteTarget.title}
                 </div>
                 <div className="truncate text-xs text-ink-muted">
@@ -689,7 +679,7 @@ export function ArchiveBrowser({
             </div>
           )}
 
-          <div className="mt-5 flex items-center justify-end gap-2">
+          <div className="mt-5 flex items-center justify-end gap-2 pb-1">
             <Button
               variant="secondary"
               size="sm"
@@ -710,5 +700,29 @@ export function ArchiveBrowser({
         </div>
       </Dialog>
     </main>
+  );
+}
+
+function HeroStat({
+  label,
+  value,
+  accent = false,
+}: {
+  label: string;
+  value: number | string;
+  accent?: boolean;
+}) {
+  return (
+    <div className="flex flex-col-reverse px-4 text-center">
+      <dt className="mt-2 text-[12px] text-ink-muted">{label}</dt>
+      <dd
+        className={cn(
+          "font-display text-[30px] font-semibold leading-none tabular-nums tracking-tight",
+          accent ? "text-teal-archive" : "text-ink",
+        )}
+      >
+        {value}
+      </dd>
+    </div>
   );
 }
