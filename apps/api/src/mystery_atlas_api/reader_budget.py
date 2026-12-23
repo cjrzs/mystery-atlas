@@ -54,25 +54,28 @@ def _pack_chapters(chapters: list[dict], quota: int) -> list[dict]:
     if sum(count(item) + 6 for item in trimmed) <= quota:
         return trimmed
 
-    # For extreme chapter counts (e.g. hundreds of chapters), sample evenly including first & last.
-    avg_cost = max(24, count(trimmed[0]) + 6)
-    max_slots = max(2, quota // avg_cost)
-    if max_slots >= len(trimmed):
-        indices = list(range(len(trimmed)))
-    else:
-        indices = sorted(
-            {round(i * (len(trimmed) - 1) / (max_slots - 1)) for i in range(max_slots)}
-        )
-    picked: list[dict] = []
-    used = 0
-    for idx in indices:
-        entry = trimmed[idx]
-        cost = count(entry) + 6
-        if used + cost > quota and picked:
-            break
-        picked.append(entry)
-        used += cost
-    return picked
+    # For extreme chapter counts, binary-search the largest evenly spaced span that fits quota,
+    # guaranteeing both chapter 1 and the ceiling chapter are always covered.
+    costs = [count(item) + 6 for item in trimmed]
+
+    def sample_indices(k: int) -> list[int]:
+        if k >= len(trimmed):
+            return list(range(len(trimmed)))
+        if k <= 1:
+            return [len(trimmed) - 1]
+        return sorted({round(i * (len(trimmed) - 1) / (k - 1)) for i in range(k)})
+
+    lo, hi = 1, len(trimmed)
+    best = [0, len(trimmed) - 1] if len(trimmed) > 1 else [0]
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        idxs = sample_indices(mid)
+        if sum(costs[i] for i in idxs) <= quota:
+            best = idxs
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return [trimmed[i] for i in best]
 
 
 def fit(

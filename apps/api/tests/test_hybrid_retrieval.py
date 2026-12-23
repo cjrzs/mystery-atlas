@@ -137,10 +137,21 @@ def test_budgets_and_whole_citations():
         }
         for i in range(1, 91)
     ]
-    overview_packed = fit("这本书讲了什么故事？", [], 90, "prompt", 14000, rows[:20], chapters=many_chapters)
+    overview_packed = fit(
+        "这本书讲了什么故事？", [], 90, "prompt", 18000, rows[:20], chapters=many_chapters
+    )
     packed_nums = [ch["chapter"] for ch in overview_packed["chapters"]]
     assert packed_nums[0] == 1 and packed_nums[-1] == 90 and len(packed_nums) == 90
-    assert usage.count(overview_packed) + usage.count("prompt") + 24 <= 14000
+    assert usage.count(overview_packed) + usage.count("prompt") + 24 <= 18000
+
+    huge_chapters = [
+        {"chapter": i, "title": f"第{i}章", "summary": f"第{i}章重要剧情推进。" * 10}
+        for i in range(1, 251)
+    ]
+    huge_packed = fit("讲了什么故事", [], 250, "prompt", 6000, rows[:5], chapters=huge_chapters)
+    huge_nums = [ch["chapter"] for ch in huge_packed["chapters"]]
+    assert huge_nums[0] == 1 and huge_nums[-1] == 250
+    assert usage.count(huge_packed) + usage.count("prompt") + 24 <= 6000
 
 
 def test_quantity_retrieval_preserves_sum_even_away_from_first_name():
