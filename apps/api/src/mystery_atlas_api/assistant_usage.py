@@ -12,7 +12,6 @@ from urllib.parse import urlsplit
 from chinese_calendar import is_holiday
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
-from tokenizers import Tokenizer
 
 from .local_models import model_dir
 from .models import AssistantUsage as Usage
@@ -30,6 +29,10 @@ RATES = {
 def tokenizer():
     path = model_dir("deepseek") / "tokenizer.json"
     if not path.is_file():
+        return None
+    try:
+        from tokenizers import Tokenizer
+    except ImportError:
         return None
     model = Tokenizer.from_file(str(path))
     model.no_truncation()

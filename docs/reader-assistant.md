@@ -55,10 +55,10 @@
 
 ## 启动和部署
 
-1. 从项目根目录执行 `uv sync --all-packages` 和 `.venv/bin/python scripts/fetch-retrieval-models.py`。下载脚本固定权重版本，校验下载的 ONNX 模型。文件默认位于 `.data/retrieval`。使用 [BGE-M3](https://huggingface.co/BAAI/bge-m3) 和 [BGE-Reranker-v2-M3](https://huggingface.co/BAAI/bge-reranker-v2-m3) 的 INT8 ONNX 权重。
-2. Compose 的 API 以只读方式挂载本地模型目录，使用现有 pgvector 数据库与 Redis 的 2 号库。数据库身份需能启用 vector 扩展并创建派生索引表。主业务数据库先按上文迁移。索引库自动创建 reader_indexes 和 reader_chunks。新机器部署需要携带模型目录或先运行下载脚本。
-3. 单独运行时可用 `MYSTERY_ATLAS_RETRIEVAL_DATABASE_URL` 指向专用 PostgreSQL。未设置时，PostgreSQL 项目复用业务库，SQLite 项目使用本地独立索引文件。缓存由 `MYSTERY_ATLAS_RETRIEVAL_REDIS` 与 `MYSTERY_ATLAS_RETRIEVAL_REDIS_URL` 控制。关闭检索开关、模型文件缺失或启动时索引库不可用时，助手继续按可见章节查找证据。Redis 离线时仍运行混合检索。配置示例见根目录 .env.example。
-4. 本机已使用项目独立容器 atlas-search-pg 和 atlas-search-cache，分别绑定 127.0.0.1 的 55628 和 16628 端口。原书库及试读库保留原来的 SQLite 业务数据。模型权重和索引存放在本机，未随 Git 分发。
+1. **默认线上 API 模式（推荐）**：配置 `MYSTERY_ATLAS_RETRIEVAL_PROVIDER=api`（默认值）、`MYSTERY_ATLAS_RETRIEVAL_BASE_URL`（例如 `https://api.siliconflow.cn/v1`）与 `MYSTERY_ATLAS_RETRIEVAL_API_KEY`（留空时会尝试复用 `MYSTERY_ATLAS_AI_API_KEY`）。向量模型默认 `BAAI/bge-m3`（要求输出 1,024 维），精排模型默认 `BAAI/bge-reranker-v2-m3`（留空则跳过精排直接使用 RRF 融合顺序）。若向量与精排位于不同服务商，可分别用 `MYSTERY_ATLAS_RETRIEVAL_EMBEDDING_URL` 和 `MYSTERY_ATLAS_RETRIEVAL_RERANK_URL` 覆盖完整接口地址。
+2. **可选本地离线模式**：若需纯本地推理，可安装可选依赖 `local-retrieval`，运行 `.venv/bin/python scripts/fetch-retrieval-models.py` 将权重下载到 `.data/retrieval`，并设置 `MYSTERY_ATLAS_RETRIEVAL_PROVIDER=local`。
+3. Compose 的 API 复用现有 pgvector 数据库与 Redis 的 2 号库，无需在服务器存放模型权重。数据库身份需能启用 vector 扩展并创建派生索引表。主业务数据库先执行 `alembic upgrade head` 迁移。索引库自动创建 `reader_indexes` 和 `reader_chunks`。
+4. 单独运行时可用 `MYSTERY_ATLAS_RETRIEVAL_DATABASE_URL` 指向专用 PostgreSQL。未设置时，PostgreSQL 项目复用业务库，SQLite 项目使用本地独立索引文件。缓存由 `MYSTERY_ATLAS_RETRIEVAL_REDIS` 与 `MYSTERY_ATLAS_RETRIEVAL_REDIS_URL` 控制。关闭检索开关、未配置检索 API 或索引库不可用时，助手自动降级按可见章节查找证据；线上精排或向量接口临时异常时也会自动回退，不中断问答。Redis 离线时仍运行混合检索。配置示例见根目录 `.env.example` 与 `.env.docker.example`。
 
 ## 普通模式生成与引用
 

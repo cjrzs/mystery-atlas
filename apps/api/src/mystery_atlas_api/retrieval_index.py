@@ -33,12 +33,19 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import defer
-from tokenizers import Tokenizer
 
 from .assistant_context import passages
 from .config import get_settings
 from .database import SessionLocal
-from .local_models import DIMENSION, encoder, groups, installed, passage_text
+from .local_models import (
+    DIMENSION,
+    encoder,
+    estimate_tokens,
+    groups,
+    index_model_id,
+    installed,
+    passage_text,
+)
 from .models import BookImport
 
 log = logging.getLogger(__name__)
@@ -72,7 +79,7 @@ Index("ix_reader_terms", chunks.c.lex, postgresql_using="gin").ddl_if(dialect="p
 
 def index_key(book: BookImport):
     fields = (
-        "bge-m3-int8-4de1325/v1",
+        index_model_id(),
         book.id,
         book.work_id,
         book.edition_id,
@@ -133,15 +140,22 @@ def build_index(book: BookImport, encode=None):
     items = list(groups(passages(book, len(book.chapters))))
     if not items:
         return None
+    model = None
+    tokenizer = None
     if encode is None:
         model = encoder("bge-m3")
         encode = model.encode
-        tokenizer = model.tokenizer
+        tokenizer = getattr(model, "tokenizer", None)
     else:
-        tokenizer = Tokenizer.from_file(
-            str(Path(get_settings().retrieval_dir) / "bge-m3" / "tokenizer.json")
-        )
-        tokenizer.enable_truncation(max_length=512)
+        path = Path(get_settings().retrieval_dir) / "bge-m3" / "tokenizer.json"
+        if path.is_file():
+            try:
+                from tokenizers import Tokenizer
+
+                tokenizer = Tokenizer.from_file(str(path))
+                tokenizer.enable_truncation(max_length=512)
+            except ImportError:
+                tokenizer = None
     if not status:
         with engine.begin() as db:
             db.execute(
@@ -165,7 +179,12 @@ def build_index(book: BookImport, encode=None):
         vectors = encode(texts)
         if vectors.shape != (len(batch), DIMENSION) or not np.isfinite(vectors).all():
             raise ValueError("invalid index embeddings")
-        counts = sum(sum(t.attention_mask) for t in tokenizer.encode_batch(texts))
+        if tokenizer is not None:
+            counts = sum(sum(t.attention_mask) for t in tokenizer.encode_batch(texts))
+        elif model is not None and getattr(model, "last_tokens", 0) > 0:
+            counts = int(model.last_tokens)
+        else:
+            counts = estimate_tokens(texts)
         rows = []
         for i, (group, value, vec) in enumerate(zip(batch, texts, vectors, strict=True), start):
             lex = Counter(words(value))

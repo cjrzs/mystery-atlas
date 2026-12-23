@@ -11,6 +11,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from functools import lru_cache
 
+import httpx
 import numpy as np
 import redis
 from sqlalchemy import Text, cast, func, select
@@ -20,7 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from .assistant_context import Passage, passages
 from .assistant_usage import active_meter
 from .config import get_settings
-from .local_models import encoder, installed, passage_text
+from .local_models import encoder, installed, passage_text, rerank_enabled
 from .retrieval_index import chunks, index_key, schedule_index, state, storage, words
 
 log = logging.getLogger(__name__)
@@ -141,7 +142,11 @@ class Search:
 
     def match(self, query, expanded, hints):
         pg = storage().dialect.name == "postgresql"
-        vec = encoder("bge-m3").encode([query])[0]
+        try:
+            vec = encoder("bge-m3").encode([query])[0]
+        except (httpx.HTTPError, ValueError, TypeError) as exc:
+            log.warning("Embedding lookup unavailable (%s)", type(exc).__name__)
+            vec = None
         terms = set(list(dict.fromkeys(words(query + " " + expanded)))[:96])
         terms.difference_update(
             [
@@ -192,21 +197,29 @@ class Search:
             lex = select(chunks.c.seq, chunks.c.length, chunks.c.lex).where(*scope)
             if pg:
                 lex = lex.where(chunks.c.lex.op("?|")(cast(sorted(terms), ARRAY(Text()))))
-                distance = chunks.c.embedding.cosine_distance(vec)
-                dense = list(
-                    db.scalars(
-                        select(chunks.c.seq)
-                        .where(*scope)
-                        .order_by(distance, chunks.c.seq)
-                        .limit(64)
+                if vec is not None:
+                    distance = chunks.c.embedding.cosine_distance(vec)
+                    dense = list(
+                        db.scalars(
+                            select(chunks.c.seq)
+                            .where(*scope)
+                            .order_by(distance, chunks.c.seq)
+                            .limit(64)
+                        )
                     )
-                )
+                else:
+                    dense = []
             else:
-                sims = {
-                    i: float(np.frombuffer(raw, dtype=np.float32) @ vec)
-                    for i, raw in db.execute(select(chunks.c.seq, chunks.c.embedding).where(*scope))
-                }
-                dense = heapq.nlargest(64, sims, key=sims.get)
+                if vec is not None:
+                    sims = {
+                        i: float(np.frombuffer(raw, dtype=np.float32) @ vec)
+                        for i, raw in db.execute(
+                            select(chunks.c.seq, chunks.c.embedding).where(*scope)
+                        )
+                    }
+                    dense = heapq.nlargest(64, sims, key=sims.get)
+                else:
+                    dense = []
             sparse = bm25(list(db.execute(lex)), n, float(avg or 1), terms)
             graph = []
             if hints:
@@ -248,9 +261,16 @@ class Search:
             head = [i for i in head if i in docs]
             if not head:
                 return []
-            pairs = [((query + " " + expanded[-180:])[:400], passage_text(docs[i])) for i in head]
-            scores = encoder("reranker").encode(pairs, batch=6).reshape(-1)
-            reranked = [head[i] for i in np.argsort(-scores)]
+            reranked = []
+            if rerank_enabled():
+                pairs = [
+                    ((query + " " + expanded[-180:])[:400], passage_text(docs[i])) for i in head
+                ]
+                try:
+                    scores = encoder("reranker").encode(pairs, batch=6).reshape(-1)
+                    reranked = [head[i] for i in np.argsort(-scores)]
+                except (httpx.HTTPError, ValueError, TypeError) as exc:
+                    log.warning("Rerank lookup unavailable (%s)", type(exc).__name__)
             ids = list(dict.fromkeys(reranked + merged))[:60]
             if get_settings().retrieval_redis:
                 try:

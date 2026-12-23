@@ -43,6 +43,7 @@ def corpus(tmp_path, monkeypatch):
 
     monkeypatch.setattr(index, "encoder", Local)
     monkeypatch.setattr(hybrid, "encoder", Local)
+    monkeypatch.setattr(hybrid, "rerank_enabled", lambda: True)
 
     def book(key):
         return BookImport(
@@ -199,3 +200,107 @@ def test_multiple_overlapping_reservations_and_unpriced_failed_requests():
         True,
     )
     assert m.remaining == 290 and m.outstanding == 0
+
+
+def test_remote_retrieval_api_embeddings_rerank_and_fallbacks(tmp_path, monkeypatch):
+    import httpx
+
+    from mystery_atlas_api import local_models as lm
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "retrieval_provider", "api")
+    monkeypatch.setattr(settings, "retrieval_base_url", "")
+    monkeypatch.setattr(settings, "retrieval_embedding_url", "")
+    monkeypatch.setattr(settings, "retrieval_rerank_url", "")
+    monkeypatch.setattr(settings, "retrieval_api_key", "")
+    monkeypatch.setattr(settings, "ai_api_key", "")
+    monkeypatch.setattr(settings, "retrieval_redis", False)
+    assert not lm.installed()
+
+    monkeypatch.setattr(settings, "retrieval_base_url", "https://api.example.test/v1")
+    monkeypatch.setattr(settings, "retrieval_api_key", "test-key")
+    monkeypatch.setattr(settings, "retrieval_embedding_model", "BAAI/bge-m3")
+    monkeypatch.setattr(settings, "retrieval_rerank_model", "BAAI/bge-reranker-v2-m3")
+    monkeypatch.setattr(settings, "retrieval_batch_size", 2)
+    assert lm.installed() and lm.rerank_enabled()
+
+    calls = []
+
+    def fake_post(self, url, json=None, **kwargs):
+        calls.append((url, json))
+        req = httpx.Request("POST", url)
+        if url.endswith("/embeddings"):
+            items = json["input"]
+            data = []
+            # Return reversed order to verify index alignment and L2 normalization.
+            for idx in reversed(range(len(items))):
+                vec = [0.0] * lm.DIMENSION
+                vec[0] = 3.0 if "怀表" in items[idx] else 0.0
+                vec[1] = 4.0 if "怀表" in items[idx] else 2.0
+                data.append({"index": idx, "embedding": vec})
+            return httpx.Response(
+                200,
+                request=req,
+                json={"data": data, "usage": {"prompt_tokens": 11 * len(items)}},
+            )
+        if url.endswith("/rerank"):
+            docs = json["documents"]
+            results = [
+                {"index": idx, "relevance_score": 0.95 if "怀表" in doc else 0.1}
+                for idx, doc in enumerate(docs)
+            ]
+            return httpx.Response(200, request=req, json={"results": results})
+        raise AssertionError(f"unexpected url: {url}")
+
+    monkeypatch.setattr(httpx.Client, "post", fake_post)
+
+    engine = create_engine(f"sqlite:///{tmp_path}/api_search.db")
+    index.metadata.create_all(engine)
+    monkeypatch.setattr(hybrid, "storage", lambda: engine)
+    monkeypatch.setattr(index, "storage", lambda: engine)
+
+    book = BookImport(
+        id="api-book",
+        edition_id="api-ed",
+        work_id="api-work",
+        source_format="txt",
+        content_hash="api-hash",
+        chapters=[
+            {"number": 1, "text": "第一章 书房里只有一杯凉茶。"},
+            {"number": 2, "text": "第二章 墙角掉着一块停在三点的怀表。"},
+            {"number": 3, "text": "第三章 窗外下起了大雨。"},
+        ],
+    )
+    key_bge = index.index_key(book)
+    monkeypatch.setattr(settings, "retrieval_embedding_model", "other/embed")
+    assert index.index_key(book) != key_bge
+    monkeypatch.setattr(settings, "retrieval_embedding_model", "BAAI/bge-m3")
+
+    status = index.build_index(book)
+    assert status.ready and status.size == 3 and status.tokens == 33
+    # 3 chunks with batch_size=2 requires 2 embedding API requests.
+    assert sum(1 for url, _ in calls if url.endswith("/embeddings")) == 2
+
+    search = hybrid.Search(status.key, 3, False, 3, None)
+    ranked = search.rank("停住的怀表在哪里", "", {})
+    assert ranked and "怀表" in ranked[0].text
+    assert any(url.endswith("/rerank") for url, _ in calls)
+
+    # Disabling rerank model skips /rerank cleanly.
+    rerank_count = sum(1 for url, _ in calls if url.endswith("/rerank"))
+    monkeypatch.setattr(settings, "retrieval_rerank_model", "")
+    assert not lm.rerank_enabled()
+    ranked_no_rerank = search.rank("停住的怀表", "", {})
+    assert ranked_no_rerank and sum(1 for url, _ in calls if url.endswith("/rerank")) == rerank_count
+
+    # Transient API errors degrade gracefully instead of crashing queries.
+    monkeypatch.setattr(settings, "retrieval_rerank_model", "BAAI/bge-reranker-v2-m3")
+    monkeypatch.setattr(
+        httpx.Client,
+        "post",
+        lambda self, url, json=None, **kw: (_ for _ in ()).throw(httpx.ConnectError("down")),
+    )
+    degraded = search.rank("怀表", "怀表", {})
+    assert degraded and any("怀表" in p.text for p in degraded)
+    engine.dispose()
+

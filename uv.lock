@@ -744,7 +744,6 @@ dependencies = [
     { name = "httpx", extra = ["socks"] },
     { name = "mystery-atlas-analyzer" },
     { name = "numpy" },
-    { name = "onnxruntime" },
     { name = "pgvector" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pwdlib", extra = ["argon2"] },
@@ -754,8 +753,13 @@ dependencies = [
     { name = "python-multipart" },
     { name = "redis" },
     { name = "sqlalchemy" },
-    { name = "tokenizers" },
     { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.optional-dependencies]
+local-retrieval = [
+    { name = "onnxruntime" },
+    { name = "tokenizers" },
 ]
 
 [package.dev-dependencies]
@@ -773,7 +777,7 @@ requires-dist = [
     { name = "httpx", extras = ["socks"], specifier = ">=0.28,<1" },
     { name = "mystery-atlas-analyzer", editable = "workers/analyzer" },
     { name = "numpy", specifier = ">=2.1,<3" },
-    { name = "onnxruntime", specifier = ">=1.21,<2" },
+    { name = "onnxruntime", marker = "extra == 'local-retrieval'", specifier = ">=1.21,<2" },
     { name = "pgvector", specifier = ">=0.3,<1" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2,<4" },
     { name = "pwdlib", extras = ["argon2"], specifier = ">=0.3,<1" },
@@ -783,9 +787,10 @@ requires-dist = [
     { name = "python-multipart", specifier = ">=0.0.20,<1" },
     { name = "redis", specifier = ">=5,<7" },
     { name = "sqlalchemy", specifier = ">=2.0,<3" },
-    { name = "tokenizers", specifier = ">=0.21,<0.24" },
+    { name = "tokenizers", marker = "extra == 'local-retrieval'", specifier = ">=0.21,<0.24" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.35,<1" },
 ]
+provides-extras = ["local-retrieval"]
 
 [package.metadata.requires-dev]
 dev = [

@@ -23,6 +23,15 @@ class Settings(BaseSettings):
     upload_dir: str = ".data/uploads"
     max_upload_mb: int = 50
     retrieval_database_url: str = ""
+    retrieval_provider: Literal["api", "local"] = "api"
+    retrieval_base_url: str = ""
+    retrieval_api_key: str = ""
+    retrieval_embedding_url: str = ""
+    retrieval_embedding_model: str = "BAAI/bge-m3"
+    retrieval_rerank_url: str = ""
+    retrieval_rerank_model: str = "BAAI/bge-reranker-v2-m3"
+    retrieval_timeout_seconds: int = 30
+    retrieval_batch_size: int = 32
     retrieval_dir: str = ".data/retrieval"
     retrieval_threads: int = 4
     retrieval_enabled: bool = True
