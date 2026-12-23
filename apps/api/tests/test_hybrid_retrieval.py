@@ -128,6 +128,20 @@ def test_budgets_and_whole_citations():
     assert all(p["text"] == "abc" * 110 for p in packed["sources"].values())
     assert len(packed["history"]) < 6
 
+    many_chapters = [
+        {
+            "chapter": i,
+            "title": f"第{i}章",
+            "summary": f"第{i}章核心剧情推进与关键人物互动摘要。" * 3,
+            "key_points": [f"要点{i}-A" * 10, f"要点{i}-B" * 10],
+        }
+        for i in range(1, 91)
+    ]
+    overview_packed = fit("这本书讲了什么故事？", [], 90, "prompt", 14000, rows[:20], chapters=many_chapters)
+    packed_nums = [ch["chapter"] for ch in overview_packed["chapters"]]
+    assert packed_nums[0] == 1 and packed_nums[-1] == 90 and len(packed_nums) == 90
+    assert usage.count(overview_packed) + usage.count("prompt") + 24 <= 14000
+
 
 def test_quantity_retrieval_preserves_sum_even_away_from_first_name():
     from collections import Counter

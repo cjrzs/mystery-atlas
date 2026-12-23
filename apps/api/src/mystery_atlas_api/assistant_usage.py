@@ -25,7 +25,7 @@ def plan(question: str, truth: bool) -> tuple[str, int, int]:
         question,
         re.IGNORECASE,
     ):
-        return "剧情概览", 7500, 20000
+        return "剧情概览", 14000, 28000
     if re.search(
         r"一共|总共|共计|累计|总额|合计|\b(?:total|sum|altogether|combined)\b",
         question,

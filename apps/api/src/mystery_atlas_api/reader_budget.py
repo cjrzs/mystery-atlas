@@ -21,6 +21,60 @@ def history_window(history, limit):
     return list(reversed(result))
 
 
+def _pack_chapters(chapters: list[dict], quota: int) -> list[dict]:
+    """Fit chapter-local summaries across the entire 1..ceiling range without dropping later chapters."""
+    if not chapters or quota <= 0:
+        return []
+    full_cost = sum(count(item) + 6 for item in chapters)
+    if full_cost <= quota:
+        return list(chapters)
+
+    compact = [
+        {
+            "chapter": item["chapter"],
+            "title": item["title"],
+            "summary": item.get("summary", ""),
+        }
+        for item in chapters
+    ]
+    compact_cost = sum(count(item) + 6 for item in compact)
+    if compact_cost <= quota:
+        return compact
+
+    # Proportionally trim per-chapter summary length so all chapters fit across the full span.
+    budget_per_ch = max(48, (quota // len(chapters)) * 2 - 28)
+    trimmed = [
+        {
+            "chapter": item["chapter"],
+            "title": str(item["title"])[:32],
+            "summary": str(item.get("summary", ""))[:budget_per_ch],
+        }
+        for item in chapters
+    ]
+    if sum(count(item) + 6 for item in trimmed) <= quota:
+        return trimmed
+
+    # For extreme chapter counts (e.g. hundreds of chapters), sample evenly including first & last.
+    avg_cost = max(24, count(trimmed[0]) + 6)
+    max_slots = max(2, quota // avg_cost)
+    if max_slots >= len(trimmed):
+        indices = list(range(len(trimmed)))
+    else:
+        indices = sorted(
+            {round(i * (len(trimmed) - 1) / (max_slots - 1)) for i in range(max_slots)}
+        )
+    picked: list[dict] = []
+    used = 0
+    for idx in indices:
+        entry = trimmed[idx]
+        cost = count(entry) + 6
+        if used + cost > quota and picked:
+            break
+        picked.append(entry)
+        used += cost
+    return picked
+
+
 def fit(
     question,
     history,
@@ -56,21 +110,10 @@ def fit(
         query["history"] = []
         remaining = limit - count(query) - count(prompt) - 60
     if replay is None and chapters:
-        # Reserve generous room for chapter-local summaries while leaving room for verbatim citations.
-        quota = max(512, int(remaining * 0.65))
-        for item in chapters:
-            cost = count(item) + 6
-            if cost <= quota:
-                query["chapters"].append(item)
-                quota -= cost
-                remaining -= cost
-            else:
-                brief = {"chapter": item["chapter"], "title": item["title"], "summary": item["summary"][:220]}
-                brief_cost = count(brief) + 6
-                if brief_cost <= quota:
-                    query["chapters"].append(brief)
-                    quota -= brief_cost
-                    remaining -= brief_cost
+        quota = max(1024, int(remaining * 0.78))
+        packed = _pack_chapters(chapters, quota)
+        query["chapters"] = packed
+        remaining -= sum(count(item) + 6 for item in packed)
     selected = query["sources"]
 
     def add(i):
