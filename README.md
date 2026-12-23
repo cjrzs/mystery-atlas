@@ -26,7 +26,7 @@
 
 ## 长篇混合检索
 
-默认通过线上向量与精排 API（如硅基流动的 `BAAI/bge-m3` 与 `BAAI/bge-reranker-v2-m3`）建立索引与检索，在环境变量中配置 `MYSTERY_ATLAS_RETRIEVAL_BASE_URL` 和 `MYSTERY_ATLAS_RETRIEVAL_API_KEY` 即可启用，无需在服务器下载模型文件；未配置时自动降级为可见章节检索。点击助手顶部的仪表图标可以查看费用。[部署、预算与计费说明](docs/reader-assistant.md) · [长篇对照测试](docs/hybrid-benchmark.md)
+默认通过线上向量与精排 API（如硅基流动的 `BAAI/bge-m3` 与 `BAAI/bge-reranker-v2-m3`）建立索引与检索，在环境变量中配置 `MYSTERY_ATLAS_RETRIEVAL_BASE_URL` 和 `MYSTERY_ATLAS_RETRIEVAL_API_KEY` 即可启用，无需在服务器下载模型文件；未配置时自动降级为可见章节检索。[部署与使用说明](docs/reader-assistant.md) · [长篇对照测试](docs/hybrid-benchmark.md)
 
 ## 本地启动
 

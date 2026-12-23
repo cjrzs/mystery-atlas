@@ -726,41 +726,33 @@ def test_private_truth_mode_checks_owner_and_cannot_use_ordinary_grant(api):
     assert api.post("/assistant/confirm", json={**body, "truth_mode": True}).status_code == 404
 
 
-def test_usage_ledger_filters_reader_chapter_and_mode(api, monkeypatch):
-    from mystery_atlas_api.assistant_usage import active_meter
+def test_overview_question_uses_spoiler_safe_chapter_summaries_and_no_usage_endpoint(
+    api, monkeypatch
+):
+    install_report(api)
+    seen_payloads = []
 
-    async def measured(*args):
-        active_meter.get().calls.append(
-            {
-                "prompt_tokens": 80,
-                "cached_tokens": 12,
-                "completion_tokens": 20,
-                "cost_units": 600,
-                "measured": True,
-            }
-        )
-        yield {"text": "绿伞", "sources": []}
+    async def model(_client, _settings, prompt, data, _limit):
+        seen_payloads.append((prompt, data))
+        if prompt == assistant_model.OVERVIEW_ANSWER:
+            yield json.dumps(
+                {"text": "截至第一章，故事围绕雨夜留下的绿伞展开初步疑云。", "refs": [1]},
+                ensure_ascii=False,
+            )
+        elif prompt == assistant_model.OVERVIEW_CHECK:
+            yield "YES"
+        else:
+            raise AssertionError(f"unexpected prompt for overview query: {prompt[:30]}")
 
-    monkeypatch.setattr(assistant, "answer", measured)
-    monkeypatch.setattr(assistant, "replay", measured)
-    first = events(api)[-1]
-    assert first["usage"]["estimated_cny"] == 0.000006
-    truth = truth_access(api)
-    events(api, **truth)
-    events(api, book="other")
-
-    def totals(**kw):
-        return api.post("/assistant/usage", json=history_scope(**kw)).raise_for_status().json()
-
-    summary = totals(id=first["id"])
-    assert summary["thread"]["requests"] == summary["book"]["requests"] == 1
-    assert summary["account"]["requests"] == 2
-    assert api.post("/assistant/usage", json=truth).json()["book"]["requests"] == 2
-    restored = api.post("/assistant/history/open", json=history_scope(id=first["id"])).json()
-    assert restored["turns"][0]["usage"] == first["usage"]
-    api.cookies.clear()
-    assert totals()["account"]["requests"] == 0
-    assert api.post("/assistant/usage", json=history_scope(id=first["id"])).status_code == 404
+    monkeypatch.setattr(assistant_model, "generate", model)
+    rows = events(api, question="这本书讲了什么故事？", through_chapter=1)
+    assert rows[1]["text"] == "截至第一章，故事围绕雨夜留下的绿伞展开初步疑云。"
+    assert "usage" not in rows[-1]
+    assert seen_payloads[0][0] == assistant_model.OVERVIEW_ANSWER
+    chapters = seen_payloads[0][1]["chapters"]
+    assert [ch["chapter"] for ch in chapters] == [1]
+    assert "紫鹭" not in json.dumps(seen_payloads[0][1], ensure_ascii=False)
+    assert api.post("/assistant/usage", json=history_scope()).status_code == 404
 
 
 def test_query_expansion_length_truncation_does_not_abort_answer():

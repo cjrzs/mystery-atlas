@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, apiRequest, type ReaderBook } from "@/lib/api";
-import { streamAnswer, type AnswerPart, type Citation, type TurnUsage } from "@/lib/book-assistant";
+import { streamAnswer, type AnswerPart, type Citation } from "@/lib/book-assistant";
 
-type Turn = { id: string; usage?: TurnUsage; through_chapter: number; truth_mode: boolean; question: string; parts: AnswerPart[] };
+type Turn = { id: string; through_chapter: number; truth_mode: boolean; question: string; parts: AnswerPart[] };
 type Thread = { id?: string; conversation?: string; turns: Turn[]; more: boolean };
 type Chat = Thread & {
   scope: string;
@@ -145,7 +145,7 @@ export function useBookAssistant({
     const parts: AnswerPart[] = [];
     function publish(saved?: Awaited<ReturnType<typeof streamAnswer>>) {
       if (signal.aborted) return;
-      const turn = { id: saved?.turn_id ?? "pending", usage: saved?.usage, through_chapter: ceiling, truth_mode: truthMode, question, parts: [...parts] };
+      const turn = { id: saved?.turn_id ?? "pending", through_chapter: ceiling, truth_mode: truthMode, question, parts: [...parts] };
       setChat({ ...chat, draft: "", error: "", busy: !saved, turns: [...chat.turns, turn],
         id: saved?.id ?? chat.id, conversation: saved?.conversation ?? chat.conversation });
     }

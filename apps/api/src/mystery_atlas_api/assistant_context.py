@@ -12,6 +12,18 @@ from .parsers import ensure_chapter_blocks
 
 MAX_CONTEXT = 16000
 WINDOW = 480
+OVERVIEW_RE = re.compile(
+    r"讲了什么|说了什么|写了什么|什么故事|什么内容|主要内容|主要讲|剧情|梗概|大意|简介|概要|概览|故事线|主线|脉络"
+    r"|目前发生了什么|前面.{0,6}发生了什么|前几章.{0,6}(?:讲|说|写|发生)"
+    r"|这本书.{0,6}(?:讲|说|写|关于)|这本小说.{0,6}(?:讲|说|写|关于)"
+    r"|(?:总结|概括|梳理).{0,8}(?:故事|剧情|脉络|主线|前几章|目前|内容|全书|这本)"
+    r"|\b(?:what is this book about|story so far|plot summary|summarize|overview)\b",
+    re.IGNORECASE,
+)
+
+
+def is_overview_question(question: str) -> bool:
+    return bool(OVERVIEW_RE.search(question or ""))
 
 
 @dataclass(frozen=True)
@@ -61,6 +73,68 @@ def analysis_query(book: BookImport, field):
         .order_by(AnalysisJob.updated_at.desc(), AnalysisJob.id.desc())
         .limit(1)
     )
+
+
+def chapter_summaries(session: Session, book: BookImport, ceiling: int) -> list[dict]:
+    """Return spoiler-safe chapter-local summaries strictly within 1..ceiling."""
+    chapters = session.scalar(analysis_query(book, AnalysisJob.result_summary["chapters"]))
+    if not isinstance(chapters, list):
+        return []
+    result: list[dict] = []
+    for ch in chapters:
+        if not isinstance(ch, dict):
+            continue
+        number = ch.get("chapter_number")
+        if type(number) is not int or not 1 <= number <= ceiling:
+            continue
+        summary = str(ch.get("summary") or "").strip()
+        key_points = [
+            str(item).strip()[:160]
+            for item in (ch.get("key_points") or [])
+            if isinstance(item, str) and item.strip()
+        ][:4]
+        events = [
+            str(ev.get("summary") or "").strip()[:160]
+            for ev in (ch.get("events") or [])
+            if isinstance(ev, dict) and str(ev.get("summary") or "").strip()
+        ][:4]
+        if not summary and not key_points and not events:
+            continue
+        entry: dict = {
+            "chapter": number,
+            "title": str(ch.get("chapter_title") or f"第 {number} 章").strip()[:80],
+            "summary": summary[:480],
+        }
+        if key_points:
+            entry["key_points"] = key_points
+        elif events:
+            entry["events"] = events
+        result.append(entry)
+    return sorted(result, key=lambda item: item["chapter"])
+
+
+def sample_passages(blocks: list[Passage], ceiling: int, max_items: int = 24) -> list[Passage]:
+    """Evenly sample representative passages across chapters 1..ceiling for overview queries."""
+    by_chapter: dict[int, list[Passage]] = {}
+    for p in blocks:
+        if 1 <= p.chapter <= ceiling:
+            by_chapter.setdefault(p.chapter, []).append(p)
+    if not by_chapter:
+        return []
+    chapters = sorted(by_chapter)
+    per_chapter = max(1, max_items // len(chapters))
+    picked: list[Passage] = []
+    for ch in chapters:
+        items = by_chapter[ch]
+        if len(items) <= per_chapter:
+            picked.extend(items)
+        elif per_chapter == 1:
+            picked.append(items[0])
+        else:
+            step = max(1, (len(items) - 1) // (per_chapter - 1))
+            chosen = [items[min(i * step, len(items) - 1)] for i in range(per_chapter)]
+            picked.extend(dict.fromkeys(chosen))
+    return list(dict.fromkeys(picked))[:max_items]
 
 
 def graph_anchors(

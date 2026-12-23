@@ -21,10 +21,22 @@ def history_window(history, limit):
     return list(reversed(result))
 
 
-def fit(question, history, ceiling, prompt, limit, ranked, replay=None, sections=()):
+def fit(
+    question,
+    history,
+    ceiling,
+    prompt,
+    limit,
+    ranked,
+    replay=None,
+    sections=(),
+    chapters=None,
+):
     query = {"question": question, "history": history_window(history, min(1600, limit // 5))}
     if replay is None:
         query["through_chapter"] = ceiling
+        if chapters:
+            query["chapters"] = []
         candidates = {i: asdict(p) for i, p in enumerate(ranked, 1)}
         priority = list(candidates)
     else:
@@ -43,6 +55,22 @@ def fit(question, history, ceiling, prompt, limit, ranked, replay=None, sections
     if remaining < 128:
         query["history"] = []
         remaining = limit - count(query) - count(prompt) - 60
+    if replay is None and chapters:
+        # Reserve generous room for chapter-local summaries while leaving room for verbatim citations.
+        quota = max(512, int(remaining * 0.65))
+        for item in chapters:
+            cost = count(item) + 6
+            if cost <= quota:
+                query["chapters"].append(item)
+                quota -= cost
+                remaining -= cost
+            else:
+                brief = {"chapter": item["chapter"], "title": item["title"], "summary": item["summary"][:220]}
+                brief_cost = count(brief) + 6
+                if brief_cost <= quota:
+                    query["chapters"].append(brief)
+                    quota -= brief_cost
+                    remaining -= brief_cost
     selected = query["sources"]
 
     def add(i):

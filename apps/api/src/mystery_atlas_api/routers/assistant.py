@@ -1,6 +1,5 @@
 """Edition-bound reader assistant with persistent, chapter-scoped history."""
 
-import asyncio
 import json
 import logging
 from datetime import UTC, datetime, timedelta
@@ -17,12 +16,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from ..assistant_context import graph_anchors
+from ..assistant_context import chapter_summaries, graph_anchors, is_overview_question
 from ..assistant_history import PAGE_SIZE, Reading, checked_parts
 from ..assistant_model import answer, replay
 from ..assistant_tokens import issue, verify
 from ..assistant_truth import completed_report
-from ..assistant_usage import BudgetExceeded, Meter, active_meter, plan, record_incomplete, summary
 from ..config import get_settings
 from ..database import get_session
 from ..hybrid import candidates, resolve
@@ -206,26 +204,6 @@ def access(scope: Access, request: Request, session: Session, user: User | None)
     return Reading(book, user.id if user else None, guest, scope.through_chapter, scope.truth_mode)
 
 
-class UsageQuery(Access):
-    id: str | None = Field(default=None, min_length=1, max_length=36)
-
-
-@router.post("/usage")
-def usage(body: UsageQuery, request: Request, response: Response, session: Database, user: Reader):
-    reading = access(body, request, session, user)
-    response.headers["Cache-Control"] = "private, no-store"
-    if body.id:
-        reading.conversation(session, body.id)
-    return {
-        "index": "ready"
-        if reading.book._search_ready
-        else ("building" if getattr(reading.book, "_indexing", False) else "fallback"),
-        "account": summary(session, reading, account=True),
-        "book": summary(session, reading),
-        "thread": summary(session, reading, body.id) if body.id else None,
-    }
-
-
 @router.post("/history")
 def history(
     page: HistoryPage, request: Request, response: Response, session: Database, user: Reader
@@ -289,18 +267,30 @@ def ask(
         report = completed_report(session, book)
         output = replay(settings, question.question, history, blocks, report)
     else:
-        anchors = graph_anchors(session, book, ceiling, question.question)
-        output = answer(settings, question.question, history, ceiling, blocks, anchors)
+        summaries = (
+            chapter_summaries(session, book, ceiling)
+            if is_overview_question(question.question)
+            else None
+        )
+        anchors = {} if summaries else graph_anchors(session, book, ceiling, question.question)
+        if summaries:
+            output = answer(
+                settings,
+                question.question,
+                history,
+                ceiling,
+                blocks,
+                anchors,
+                summaries=summaries,
+            )
+        else:
+            output = answer(settings, question.question, history, ceiling, blocks, anchors)
     session.close()  # No database transaction while waiting for the model.
 
     async def stream():
         if not slots.acquire(blocking=False):
             yield event("error", message="本书助手正在处理其他提问，请稍后重试")
             return
-        meter = Meter(*plan(question.question, reading.truth_mode))
-        reader_token = active_meter.set(meter)
-        finalized = False
-        failure = "cancelled"
         replies = []
         try:
             yield event("start", through_chapter=ceiling, truth_mode=reading.truth_mode)
@@ -319,44 +309,21 @@ def ask(
             saved = await run_in_threadpool(
                 reading.save, bind, expected, question.question, replies
             )
-            finalized = True
             yield event("done", **saved)
-        except BudgetExceeded:
-            failure = "budget"
-            yield event("error", message="已达到本轮用量上限，请缩小问题范围后重试")
         except HTTPException as exc:
-            failure = "failed"
             yield event("error", message=exc.detail)
         except SQLAlchemyError as exc:
-            failure = "failed"
             logger.warning("Conversation persistence failed (%s)", type(exc).__name__)
             yield event("error", message="对话保存失败，请重新打开会话后重试")
         except (TimeoutError, httpx.TimeoutException):
-            failure = "failed"
             yield event("error", message="模型响应超时，请重试")
         except (httpx.HTTPError, ValueError, TypeError, AttributeError) as exc:
-            failure = "failed"
             logger.warning("Reader assistant failed (%s)", type(exc).__name__)
             yield event("error", message="模型响应异常，未能完成核对，请重试")
 
         finally:
             slots.release()
             await output.aclose()
-            active_meter.reset(reader_token)
-            if not finalized and meter.calls:
-                try:
-                    await asyncio.shield(
-                        asyncio.to_thread(
-                            record_incomplete,
-                            bind,
-                            meter,
-                            reading,
-                            failure,
-                            expected[0] if expected else None,
-                        )
-                    )
-                except SQLAlchemyError:
-                    logger.warning("Unable to save interrupted request usage")
 
     response = StreamingResponse(
         stream(),

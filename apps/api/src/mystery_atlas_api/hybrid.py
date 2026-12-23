@@ -6,7 +6,6 @@ import json
 import logging
 import math
 import re
-import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from functools import lru_cache
@@ -19,7 +18,6 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.exc import SQLAlchemyError
 
 from .assistant_context import Passage, passages
-from .assistant_usage import active_meter
 from .config import get_settings
 from .local_models import encoder, installed, passage_text, rerank_enabled
 from .retrieval_index import chunks, index_key, schedule_index, state, storage, words
@@ -234,9 +232,40 @@ class Search:
                             break
         return sparse, dense, graph
 
+    def sample_chapters(self, max_items: int = 24) -> list[Passage]:
+        """Evenly sample representative passages across chapters 1..ceiling."""
+        with storage().connect() as db:
+            rows = list(
+                db.execute(
+                    select(chunks.c.chapter, chunks.c.seq, chunks.c.members)
+                    .where(*self.scope())
+                    .order_by(chunks.c.chapter, chunks.c.seq)
+                )
+            )
+        by_chapter: dict[int, list[list[dict]]] = defaultdict(list)
+        for ch, _, group in rows:
+            if 1 <= ch <= self.ceiling and all(1 <= p["chapter"] <= self.ceiling for p in group):
+                by_chapter[ch].append(group)
+        if not by_chapter:
+            return []
+        chapters = sorted(by_chapter)
+        per_chapter = max(1, max_items // len(chapters))
+        picked: list[Passage] = []
+        for ch in chapters:
+            groups = by_chapter[ch]
+            if len(groups) <= per_chapter:
+                chosen = groups
+            elif per_chapter == 1:
+                chosen = [groups[0]]
+            else:
+                step = max(1, (len(groups) - 1) // (per_chapter - 1))
+                chosen = [groups[min(i * step, len(groups) - 1)] for i in range(per_chapter)]
+            for group in chosen:
+                for p in group[:2]:
+                    picked.append(Passage(**p))
+        return list(dict.fromkeys(picked))[: max_items * 2]
+
     def rank(self, question, expanded, anchors, wide=False, previous=None):
-        began = time.monotonic()
-        meter = active_meter.get()
         hints = {ch: sorted(hits)[:24] for ch, hits in anchors.items() if 1 <= ch <= self.ceiling}
         digest = cache_key(
             self.key,
@@ -248,7 +277,6 @@ class Search:
             wide,
         )
         ids = read_cache(digest)
-        hit = ids is not None
         if ids is None:
             query = question[:600]
             sparse, dense, graph = self.match(query, expanded, hints)
@@ -277,10 +305,6 @@ class Search:
                     cache().setex(digest, 1800, json.dumps(ids))
                 except redis.RedisError:
                     pass
-            if meter:
-                meter.retrieval.update(
-                    bm25=len(sparse), dense=len(dense), graph=len(graph), reranked=len(reranked)
-                )
         top = ids[: (36 if wide else 18)]
         lookup = self.fetch({i + delta for i in top for delta in (-1, 0, 1)})
         ordered = []
@@ -294,15 +318,6 @@ class Search:
                     for k in [i - 1, i + 1]
                     if k in lookup and lookup[k][0].chapter == lookup[i][0].chapter
                 )
-        if meter:
-            meter.retrieval.update(
-                mode="hybrid",
-                backend=storage().dialect.name,
-                index_tokens=self.index_tokens,
-                chunks=self.size,
-                cache_hit=hit,
-                search_ms=round(1000 * (time.monotonic() - began)),
-            )
         ranked = list(dict.fromkeys(p for i in dict.fromkeys(ordered) for p in lookup[i]))
         # Numerical answers often occur several paragraphs after a named offer.
         if ranked and re.search(

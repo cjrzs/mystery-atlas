@@ -1,7 +1,6 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import NonNegativeFloat
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -37,7 +36,6 @@ class Settings(BaseSettings):
     retrieval_enabled: bool = True
     retrieval_redis: bool = False
     retrieval_redis_url: str = ""
-    reader_prices: dict[str, tuple[NonNegativeFloat, NonNegativeFloat, NonNegativeFloat]] = {}
     ai_provider: str = "openai-compatible"
     ai_base_url: str = ""
     ai_api_key: str = ""

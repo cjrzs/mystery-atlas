@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { AlertCircle, CheckCircle2, LoaderCircle, RotateCw } from "lucide-react";
+import { AlertCircle, LoaderCircle, RotateCw } from "lucide-react";
 import type { WorkbenchAnalysis } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import {
@@ -41,6 +41,10 @@ export function AnalysisStatusBanner({
   const isCompleted =
     analysis?.status === "completed" || analysis?.status === "ready";
 
+  if (isCompleted || (state === "loading" && !analysis)) {
+    return null;
+  }
+
   return (
     <div
       aria-live="polite"
@@ -59,8 +63,6 @@ export function AnalysisStatusBanner({
             <LoaderCircle size={14} className="shrink-0 animate-spin text-amber-archive" />
           ) : isFailed ? (
             <AlertCircle size={14} className="shrink-0 text-crimson" />
-          ) : isCompleted ? (
-            <CheckCircle2 size={14} className="shrink-0 text-green-archive" />
           ) : null}
           <span className="font-semibold text-ink">{statusText}</span>
           <span className="hidden sm:inline text-ink-subtle">·</span>
@@ -103,11 +105,7 @@ export function AnalysisStatusBanner({
         <div
           className={cn(
             "h-full rounded-full transition-[width] duration-700 ease-out",
-            isFailed
-              ? "bg-crimson"
-              : isCompleted
-                ? "bg-green-archive"
-                : "bg-amber-archive",
+            isFailed ? "bg-crimson" : "bg-amber-archive",
           )}
           style={{ width: `${progress}%` }}
         />

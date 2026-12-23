@@ -1,19 +1,5 @@
 import { API_BASE, ApiError, AUTH_REQUIRED_EVENT } from "./api";
 
-export type TurnUsage = {
-  prompt_tokens: number;
-  completion_tokens: number;
-  cached_tokens: number;
-  estimated_cny: number | null;
-  estimated: boolean;
-  elapsed_ms: number;
-  calls: { stage: string; model: string; prompt_tokens: number; completion_tokens: number;
-    measured: boolean; cost_units: number | null; tariff: string; elapsed_ms: number }[];
-  retrieval: { mode: string; intent: string; input_limit: number; total_limit: number;
-    selected?: number; bm25?: number; dense?: number; graph?: number; reranked?: number;
-    cache_hit?: boolean; supplement?: boolean };
-};
-
 export type Citation = { chapter: number; block: number; text: string };
 export type AnswerPart = {
   text: string;
@@ -36,7 +22,7 @@ export async function streamAnswer(
   input: ReadingScope & { question: string; grant?: string; conversation?: string },
   signal: AbortSignal,
   append: (part: AnswerPart) => void,
-): Promise<{ conversation: string; id: string; turn_id: string; usage?: TurnUsage }> {
+): Promise<{ conversation: string; id: string; turn_id: string }> {
   const response = await fetch(`${API_BASE}/assistant`, {
     method: "POST",
     credentials: "include",

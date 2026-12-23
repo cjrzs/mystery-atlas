@@ -1,14 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, BookOpen, Gauge, History, MessageSquarePlus, ShieldAlert, ShieldCheck, Square } from "lucide-react";
-import { AssistantUsage, UsageDetail } from "./assistant-usage";
+import { ArrowUp, BookOpen, History, MessageSquarePlus, ShieldAlert, ShieldCheck, Square } from "lucide-react";
 import { AssistantHistory } from "./assistant-history";
 import type { AnswerPart } from "@/lib/book-assistant";
 import type { Assistant } from "./use-book-assistant";
 
 export function BookAssistant({ chat, title }: { chat: Assistant; title: string }) {
-  const [usage, setUsage] = useState(false);
   const [history, setHistory] = useState(false);
   const previousHeight = useRef(0);
   const log = useRef<HTMLDivElement>(null);
@@ -20,9 +18,8 @@ export function BookAssistant({ chat, title }: { chat: Assistant; title: string 
       node.scrollTop = node.scrollHeight - previousHeight.current;
       previousHeight.current = 0;
     } else if (follow.current) node.scrollTop = node.scrollHeight;
-  }, [chat.turns, chat.error, history, usage]);
+  }, [chat.turns, chat.error, history]);
 
-  if (usage) return <AssistantUsage chat={chat} close={() => setUsage(false)} />;
   if (history) return <AssistantHistory chat={chat} close={() => { follow.current = true; setHistory(false); }} />;
 
   return (
@@ -33,13 +30,8 @@ export function BookAssistant({ chat, title }: { chat: Assistant; title: string 
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-semibold">{title}助手</h2>
           {chat.truthMode ? <p className="text-[11px] font-medium text-crimson">真相模式 · 全书推理复盘</p> :
-            <p className="text-[11px] text-ink-muted">仅依据第 1 至 {chat.ceiling} 章原文</p>}
+            <p className="text-[11px] text-ink-muted">仅依据第 1 至 {chat.ceiling} 章</p>}
         </div>
-        <button type="button" aria-label="用量与费用" title="用量与费用"
-          disabled={!chat.ready || chat.busy} onClick={() => setUsage(true)}
-          className="cursor-pointer rounded-full p-2 text-ink-muted hover:bg-ink/[0.06] disabled:opacity-40">
-          <Gauge size={17} />
-        </button>
         <button type="button" aria-label="历史会话" title="历史会话"
           disabled={!chat.ready || chat.busy} onClick={() => setHistory(true)}
           className="cursor-pointer rounded-full p-2 text-ink-muted hover:bg-ink/[0.06] disabled:opacity-40">
@@ -71,7 +63,7 @@ export function BookAssistant({ chat, title }: { chat: Assistant; title: string 
               "完整复盘全书，按时间还原诡计，逐步解释推理链、误导和伏笔。",
               "哪些证据能锁定责任人？哪些结论仍有疑点？",
               "从结局倒推，最早的伏笔在哪里？",
-            ] : ["已出场的人物之间有什么关系？", "有哪些值得留意的线索？", "按时间顺序梳理目前发生的事。"]).map(q =>
+            ] : ["这本书截至目前讲了什么故事？", "已出场的人物之间有什么关系？", "有哪些值得留意的线索？"]).map(q =>
               <button key={q} type="button" onClick={() => chat.setDraft(q)} disabled={chat.busy}
                 className="block cursor-pointer rounded-xl bg-ink/[0.04] px-3 py-2 text-left hover:bg-ink/[0.08]">{q}</button>)}
           </div>
@@ -112,7 +104,6 @@ export function BookAssistant({ chat, title }: { chat: Assistant; title: string 
                 ))}
               </div>
             )}
-            {turn.usage && <UsageDetail usage={turn.usage} />}
           </div>)}
         {chat.busy && <p role="status" className="animate-pulse text-xs text-ink-muted">正在核对原文…</p>}
         {chat.error && <p role="alert" className="text-xs text-crimson">{chat.error}</p>}

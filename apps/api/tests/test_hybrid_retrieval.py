@@ -1,5 +1,3 @@
-import time
-from datetime import datetime
 from types import SimpleNamespace
 
 import numpy as np
@@ -131,41 +129,6 @@ def test_budgets_and_whole_citations():
     assert len(packed["history"]) < 6
 
 
-def test_tariff_cache_budget_and_unreported_usage(monkeypatch):
-    settings = get_settings().model_copy(
-        update={"ai_base_url": "https://api.deepseek.com", "reader_prices": {}}
-    )
-    peak = datetime.fromisoformat("2026-12-23T10:30:00+08:00").timestamp()
-    assert usage.price(settings, "deepseek-flash", peak, 1000, 200, 10) == (168800, "高峰")
-    assert usage.price(settings, "deepseek-flash", peak + 13 * 3600, 1000, 200, 10) == (
-        84400,
-        "空闲",
-    )
-    holiday = datetime.fromisoformat("2026-10-01T10:30:00+08:00").timestamp()
-    assert usage.price(settings, "deepseek-flash", holiday, 1000, 200, 10) == (84400, "空闲")
-    assert usage.price(settings, "other", peak, 1000, 0, 10)[0] is None
-    m = usage.Meter("检索", 100, 150)
-    cap = m.reserve(100, 80)
-    assert cap == 50
-    with pytest.raises(usage.BudgetExceeded):
-        m.reserve(1, 1)
-    m.finish(
-        settings,
-        "deepseek-flash",
-        "核验",
-        time.time(),
-        100,
-        cap,
-        "abc",
-        {"prompt_tokens": 40, "completion_tokens": 12, "prompt_cache_hit_tokens": 999},
-        True,
-    )
-    assert m.remaining == 98 and m.calls[0]["cached_tokens"] == 40 and m.calls[0]["measured"]
-    cap = m.reserve(40, 50)
-    m.finish(settings, "other", "核验", time.time(), 40, cap, "abc", {}, False)
-    assert m.calls[-1]["cost_units"] is None and not m.calls[-1]["measured"]
-
-
 def test_quantity_retrieval_preserves_sum_even_away_from_first_name():
     from collections import Counter
 
@@ -178,28 +141,6 @@ def test_quantity_retrieval_preserves_sum_even_away_from_first_name():
         material, "一共多少法郎", "How many francs did he pay the clerk?", Counter({1: 1, 3: 4})
     )
     assert result[0] == total
-
-
-def test_multiple_overlapping_reservations_and_unpriced_failed_requests():
-    settings = get_settings().model_copy(update={"ai_base_url": "https://api.deepseek.com"})
-    m = usage.Meter("test", 100, 500)
-    main = m.reserve(110, 170)
-    nested = m.reserve(90, 200)
-    assert nested == 130
-    m.finish(settings, "deepseek-flash", "核对", time.time(), 90, nested, "", {}, False)
-    assert m.calls[0]["cost_units"] is None
-    m.finish(
-        settings,
-        "deepseek-flash",
-        "回答",
-        time.time(),
-        110,
-        main,
-        "ok",
-        {"prompt_tokens": 100, "completion_tokens": 20},
-        True,
-    )
-    assert m.remaining == 290 and m.outstanding == 0
 
 
 def test_remote_retrieval_api_embeddings_rerank_and_fallbacks(tmp_path, monkeypatch):

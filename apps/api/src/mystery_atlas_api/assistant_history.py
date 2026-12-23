@@ -9,10 +9,9 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, aliased
 
 from .assistant_tokens import issue, verify
-from .assistant_usage import active_meter, scope_filter, usage_view
 from .models import AssistantConversation as Conversation
 from .models import AssistantTurn as Turn
-from .models import AssistantUsage, BookImport
+from .models import BookImport
 
 PAGE_SIZE = 20
 TURN_PAGE_SIZE = 30
@@ -177,16 +176,6 @@ class Reading:
         rows = list(db.scalars(query.order_by(Turn.position.desc()).limit(TURN_PAGE_SIZE + 1)))
         if not rows:
             raise HTTPException(404, "未找到可见的对话记录")
-        ledger = {
-            item.turn_id: usage_view(item)
-            for item in db.scalars(
-                select(AssistantUsage).where(
-                    *scope_filter(self),
-                    AssistantUsage.conversation_id == row.id,
-                    AssistantUsage.turn_id.in_([turn.id for turn in rows]),
-                )
-            )
-        }
         return {
             "id": row.id,
             "conversation": None if before else self.cursor(row, rows[0]),
@@ -194,7 +183,6 @@ class Reading:
             "turns": [
                 {
                     "id": t.id,
-                    "usage": ledger.get(t.id),
                     "question": t.question,
                     "parts": checked_parts(t.parts, t.through_chapter, self.truth_mode),
                     "through_chapter": t.through_chapter,
@@ -277,13 +265,7 @@ class Reading:
             )
             db.add(turn)
             db.flush()
-            result = {"conversation": self.cursor(row, turn), "id": row.id, "turn_id": turn.id}
-            meter = active_meter.get()
-            if meter:
-                record = meter.record(self, "completed", row.id, turn.id)
-                db.add(record)
-                result["usage"] = usage_view(record)
-            return result
+            return {"conversation": self.cursor(row, turn), "id": row.id, "turn_id": turn.id}
 
     def remove(self, db: Session, conversation_id: str) -> None:
         row = self.conversation(db, conversation_id, lock=True)
