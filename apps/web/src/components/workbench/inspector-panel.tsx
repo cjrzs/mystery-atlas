@@ -295,7 +295,7 @@ function CharacterDetails({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-start gap-3">
+      <div className="flex items-center gap-3">
         <div
           className={cn(
             "flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-b font-display text-[19px] font-semibold text-white shadow-[inset_0_0.5px_0_rgb(255_255_255/0.35),0_2px_6px_rgb(0_0_0/0.12)]",
@@ -320,9 +320,6 @@ function CharacterDetails({
           <h2 className="mt-1 font-display text-[20px] font-semibold tracking-tight text-ink">
             {character.name}
           </h2>
-          {character.role && (
-            <p className="text-[13px] text-ink-muted">{character.role}</p>
-          )}
         </div>
       </div>
 
