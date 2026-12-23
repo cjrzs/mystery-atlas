@@ -258,7 +258,12 @@ def _prepare(import_id):
                 db.execute(delete(chunks).where(chunks.c.key.in_(stale)))
                 db.execute(delete(catalog).where(catalog.c.book == book.id, catalog.c.key != key))
     except Exception as exc:  # noqa: BLE001 - optional background job boundary
-        log.warning("Retrieval indexing deferred (%s)", type(exc).__name__)
+        status_code = getattr(getattr(exc, "response", None), "status_code", None)
+        log.warning(
+            "Retrieval indexing deferred (%s%s)",
+            type(exc).__name__,
+            f" {status_code}" if status_code else "",
+        )
     finally:
         with _lock:
             _pending.discard(import_id)

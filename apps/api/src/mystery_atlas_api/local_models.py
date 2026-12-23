@@ -105,14 +105,22 @@ class ApiEncoder:
             headers["Authorization"] = f"Bearer {self.api_key}"
         return headers
 
-    def _post(self, payload: dict) -> dict:
+    def _post(self, payload: dict, *, patient: bool = False) -> dict:
         last_error: Exception | None = None
-        for attempt in range(3):
+        retries = 5 if patient else 2
+        for attempt in range(retries + 1):
             try:
                 with httpx.Client(timeout=self.timeout, headers=self._headers()) as client:
                     response = client.post(self.endpoint, json=payload)
-                if response.status_code in _RETRY_STATUSES and attempt < 2:
-                    time.sleep(0.5 * (attempt + 1))
+                if response.status_code in _RETRY_STATUSES and attempt < retries:
+                    retry_after = response.headers.get("Retry-After")
+                    if retry_after and retry_after.isdigit():
+                        delay = min(30.0, float(retry_after))
+                    elif response.status_code == 429 and patient:
+                        delay = min(20.0, 2.0 * (2**attempt))
+                    else:
+                        delay = 0.5 * (attempt + 1)
+                    time.sleep(delay)
                     continue
                 response.raise_for_status()
                 data = response.json()
@@ -121,7 +129,7 @@ class ApiEncoder:
                 return data
             except (httpx.TimeoutException, httpx.NetworkError) as exc:
                 last_error = exc
-                if attempt < 2:
+                if attempt < retries:
                     time.sleep(0.5 * (attempt + 1))
                     continue
                 raise
@@ -131,11 +139,12 @@ class ApiEncoder:
 
     def _encode_embeddings(self, texts: list[str], batch: int | None) -> np.ndarray:
         step = max(1, min(batch or self.batch_size, self.batch_size))
+        patient = len(texts) > 1
         result = np.empty((len(texts), DIMENSION), dtype=np.float32)
         total_tokens = 0
         for start in range(0, len(texts), step):
-            chunk = [str(item) for item in texts[start : start + step]]
-            body = self._post({"model": self.model, "input": chunk})
+            chunk = [str(item)[:6000] for item in texts[start : start + step]]
+            body = self._post({"model": self.model, "input": chunk}, patient=patient)
             rows = body.get("data")
             if not isinstance(rows, list) or len(rows) != len(chunk):
                 raise ValueError("invalid embedding response length")
