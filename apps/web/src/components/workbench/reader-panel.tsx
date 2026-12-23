@@ -43,6 +43,7 @@ type ReaderPanelProps = {
   onCloseReader: () => void;
   onPreferencesChange: (next: ReaderPreferences) => void;
   onMoveReader: (nextChapter: number) => void;
+  onReturnFromCitation?: () => void;
   className?: string;
 };
 
@@ -66,6 +67,7 @@ export function ReaderPanel({
   onCloseReader,
   onPreferencesChange,
   onMoveReader,
+  onReturnFromCitation,
   className,
 }: ReaderPanelProps) {
   const readerStyle = {
@@ -258,6 +260,14 @@ export function ReaderPanel({
             </button>
           </div>
 
+          {onReturnFromCitation && (
+            <div className="flex items-center justify-between bg-amber/10 px-5 py-2 text-xs text-[var(--reader-ink)]">
+              <span>正在查看引用原文</span>
+              <button type="button" className="cursor-pointer font-semibold underline" onClick={onReturnFromCitation}>
+                返回阅读位置
+              </button>
+            </div>
+          )}
           {/* 正文滚动区 */}
           <article
             ref={copyRef}
@@ -353,13 +363,13 @@ export function ReaderBlockContent({
     );
   }
   if (block.type === "heading") {
-    return <h2 className="reader-subheading">{block.text}</h2>;
+    return <h2 data-reader-block={index + 1} className="reader-subheading">{block.text}</h2>;
   }
   if (block.type === "quote") {
-    return <blockquote>{block.text}</blockquote>;
+    return <blockquote data-reader-block={index + 1}>{block.text}</blockquote>;
   }
   if (block.type === "pre") {
-    return <pre>{block.text}</pre>;
+    return <pre data-reader-block={index + 1}>{block.text}</pre>;
   }
   if (block.type === "figure") {
     return (

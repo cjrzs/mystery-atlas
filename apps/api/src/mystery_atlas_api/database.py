@@ -26,6 +26,8 @@ def ensure_development_columns() -> None:
     if not settings.database_url.startswith("sqlite"):
         return
     additions = {
+        "assistant_conversations": {"title_truth_mode": "BOOLEAN"},
+        "assistant_turns": {"truth_mode": "BOOLEAN"},
         "users": {
             "email_verified": "BOOLEAN NOT NULL DEFAULT 1",
             "can_publish": "BOOLEAN NOT NULL DEFAULT 1",

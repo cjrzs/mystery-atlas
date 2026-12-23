@@ -12,7 +12,8 @@ from .analysis_dispatch import (
 )
 from .config import get_settings
 from .database import Base, engine, ensure_development_columns
-from .routers import admin, analysis, auth, feedback, imports, library, public
+from .retrieval_index import warm_indexes
+from .routers import admin, analysis, assistant, auth, feedback, imports, library, public
 
 settings = get_settings()
 
@@ -24,6 +25,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
         Base.metadata.create_all(bind=engine)
         ensure_development_columns()
+    warm_indexes()
     resume_waiting_analyses(settings)
     stop_watchdog = start_stale_analysis_watchdog()
     try:
@@ -47,6 +49,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(assistant.router, prefix="/api/v1")
 app.include_router(public.router, prefix="/api/v1")
 app.include_router(analysis.router, prefix="/api/v1")
 app.include_router(auth.router, prefix="/api/v1")

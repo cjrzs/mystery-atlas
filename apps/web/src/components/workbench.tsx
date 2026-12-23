@@ -2,7 +2,6 @@
 
 import {
   type CSSProperties,
-  type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   useCallback,
@@ -39,6 +38,8 @@ import {
   ClueView,
   TimelineView,
 } from "@/components/workbench/analysis-views";
+import { useBookAssistant } from "@/components/workbench/use-book-assistant";
+import type { Citation } from "@/lib/book-assistant";
 import { InspectorPanel } from "@/components/workbench/inspector-panel";
 import { ReaderPanel } from "@/components/workbench/reader-panel";
 import {
@@ -85,7 +86,13 @@ type SpoilerPrompt =
   | { kind: "chapter"; targetChapter: number }
   | null;
 
-export function Workbench({
+export function Workbench(props: { slug?: string; libraryItemId?: string }) {
+  const { user, loading } = useAuth();
+  if (loading) return <main className="grid h-dvh place-items-center text-sm text-ink-muted">正在恢复阅读进度…</main>;
+  return <ReaderWorkbench key={JSON.stringify([user?.id, props.slug, props.libraryItemId])} {...props} />;
+}
+
+function ReaderWorkbench({
   slug,
   libraryItemId,
 }: {
@@ -95,6 +102,7 @@ export function Workbench({
   const { user } = useAuth();
   const { open: openSearch, setWorkbenchItems } = useCommandPalette();
   const toast = useToast();
+  const notify = toast.push;
 
   const [readerOpen, setReaderOpen] = useState(true);
   const [readerFocused, setReaderFocused] = useState(false);
@@ -113,14 +121,18 @@ export function Workbench({
   const [mainView, setMainView] = useState<MainView>("graph");
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("details");
   const [chapter, setChapter] = useState(1);
-  const [truthMode, setTruthMode] = useState(false);
+  const [truthGrant, setTruthGrant] = useState("");
+  const truthMode = Boolean(truthGrant);
+  const [confirming, setConfirming] = useState(false);
+  const confirmation = useRef<AbortController | null>(null);
+  useEffect(() => () => confirmation.current?.abort(), []);
   const [spoilerPrompt, setSpoilerPrompt] = useState<SpoilerPrompt>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [visibleKinds, setVisibleKinds] = useState<Set<string>>(new Set());
-  const [question, setQuestion] = useState("");
-  const [messages, setMessages] = useState<
-    { role: "user" | "assistant"; text: string }[]
-  >([]);
+  const [citation, setCitation] = useState<Citation | null>(null);
+  const [confirmedChapter, setConfirmedChapter] = useState(0);
+  const [progressSync, setProgressSync] = useState<Promise<boolean> | null>(null);
+  const progressQueue = useRef(Promise.resolve(true));
   const [readerBook, setReaderBook] = useState<ReaderBook | null>(null);
   const [readerChapter, setReaderChapter] = useState<ReaderChapter | null>(null);
   const [readerState, setReaderState] = useState<LoadState>("loading");
@@ -129,7 +141,8 @@ export function Workbench({
   const [libraryRecordId, setLibraryRecordId] = useState<string | null>(
     libraryItemId ?? null,
   );
-  const [analysis, setAnalysis] = useState<WorkbenchAnalysis | null>(null);
+  const [loadedAnalysis, setAnalysis] = useState<WorkbenchAnalysis | null>(null);
+  const analysis = loadedAnalysis && loadedAnalysis.through_chapter <= chapter ? loadedAnalysis : null;
   const [analysisState, setAnalysisState] = useState<LoadState>("loading");
   const [analysisError, setAnalysisError] = useState("");
   const [analysisRefresh, setAnalysisRefresh] = useState(0);
@@ -138,6 +151,7 @@ export function Workbench({
   const analysisWorkId = useRef<string | null>(null);
   const workbenchGridRef = useRef<HTMLDivElement | null>(null);
   const readerPanelRef = useRef<HTMLElement | null>(null);
+  const readingOffset = useRef<number | null>(null);
   const readerCopyRef = useRef<HTMLElement | null>(null);
   const graphHandleRef = useRef<CharacterGraphHandle | null>(null);
   const readerChapterCache = useRef(new Map<string, ReaderChapter>());
@@ -239,7 +253,7 @@ export function Workbench({
       .then(async (book) => {
         if (!active) return;
         const normalizedBook = normalizeReaderBook(book);
-        let startingChapter = 1;
+        let startingChapter = normalizedBook.current_chapter ?? 1;
         if (user && normalizedBook.visibility === "public" && !libraryItemId) {
           try {
             const record = await apiRequest<LibraryItem>(
@@ -253,6 +267,16 @@ export function Workbench({
             startingChapter = 1;
           }
         }
+        const stateKey = JSON.stringify(["reader-view", user?.id, normalizedBook.edition_id, normalizedBook.structure_version]);
+        let saved;
+        try {
+          saved = JSON.parse(sessionStorage.getItem(stateKey) ?? "null");
+        } catch {
+          saved = null;
+        }
+        if (!user && Number.isInteger(saved?.position) && saved.position > 0) {
+          startingChapter = saved.position;
+        }
         const maxChapter = Math.max(normalizedBook.chapters.length, 1);
         const boundedChapter = Math.max(
           1,
@@ -260,7 +284,14 @@ export function Workbench({
         );
         setReaderBook(normalizedBook);
         setReaderChapterNumber(boundedChapter);
-        setChapter(boundedChapter);
+        const cutoff = saved?.position === boundedChapter && Number.isInteger(saved?.cutoff)
+          ? Math.max(1, Math.min(saved.cutoff, boundedChapter)) : boundedChapter;
+        setChapter(cutoff);
+        if (saved?.assistant) {
+          setInspectorTab("assistant");
+          setMobilePane("inspector");
+          setTabletInspectorOpen(window.matchMedia("(min-width: 768px) and (max-width: 1279px)").matches);
+        }
       })
       .catch((caught) => {
         if (!active) return;
@@ -276,6 +307,24 @@ export function Workbench({
     };
   }, [libraryItemId, readerPath, user]);
 
+  useEffect(() => {
+    if (!readerBook) return;
+    const key = JSON.stringify(["reader-view", user?.id, readerBook.edition_id, readerBook.structure_version]);
+    try {
+      sessionStorage.setItem(key, JSON.stringify({
+        position: readerChapterNumber,
+        cutoff: Math.min(chapter, readerChapterNumber),
+        assistant: inspectorTab === "assistant" && !readerFocused && (
+          window.innerWidth >= 1280 ? inspectorOpen : window.innerWidth >= 768 ? tabletInspectorOpen : mobilePane === "inspector"
+        ),
+      }));
+    } catch {
+      // Storage may be disabled. The server still owns all chat records.
+    }
+  }, [user?.id, readerBook, readerChapterNumber, chapter, inspectorTab, readerFocused, inspectorOpen, tabletInspectorOpen, mobilePane]);
+
+  const displayedChapter = citation?.chapter ?? readerChapterNumber;
+
   // 按需加载当前章节正文，并静默预加载前后相邻章节
   useEffect(() => {
     if (!readerBook || !readerPath) return;
@@ -290,8 +339,11 @@ export function Workbench({
       const pending = readerChapterRequests.current.get(key);
       if (pending) return pending;
 
+      const params = libraryItemId
+        ? ""
+        : `?edition_id=${encodeURIComponent(readerBook.edition_id)}&assistant_scope=true`;
       const request = apiRequest<ReaderChapter>(
-        `${readerPath}/chapters/${chapterNumber}`,
+        `${readerPath}/chapters/${chapterNumber}${params}`,
       )
         .then(normalizeReaderChapter)
         .then((loadedChapter) => {
@@ -312,7 +364,7 @@ export function Workbench({
     };
 
     const loadReaderChapter = async () => {
-      const key = cacheKey(readerChapterNumber);
+      const key = cacheKey(displayedChapter);
       const cached = readerChapterCache.current.get(key);
       setReaderError("");
       if (cached) {
@@ -322,7 +374,7 @@ export function Workbench({
         setReaderChapter(null);
         setReaderState("loading");
         try {
-          const loadedChapter = await fetchReaderChapter(readerChapterNumber);
+          const loadedChapter = await fetchReaderChapter(displayedChapter);
           if (!active) return;
           setReaderChapter(loadedChapter);
           setReaderState("ready");
@@ -338,8 +390,8 @@ export function Workbench({
       }
 
       for (const adjacentChapter of [
-        readerChapterNumber - 1,
-        readerChapterNumber + 1,
+        displayedChapter - 1,
+        displayedChapter + 1,
       ]) {
         prefetchReaderChapter(adjacentChapter);
       }
@@ -352,7 +404,7 @@ export function Workbench({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [readerBook, readerChapterNumber, readerPath]);
+  }, [readerBook, displayedChapter, readerPath, libraryItemId]);
 
   // 读取结构化分析（按防剧透截止章）
   useEffect(() => {
@@ -374,7 +426,6 @@ export function Workbench({
           setVisibleKinds(
             new Set(payload.graph.edges.map((item) => item.kind)),
           );
-          setMessages([]);
         }
         setSelection((current) => {
           const stillExists =
@@ -416,23 +467,46 @@ export function Workbench({
 
   useEffect(() => {
     readerCopyRef.current?.scrollTo({ top: 0, behavior: "auto" });
-  }, [readerChapterNumber]);
+  }, [displayedChapter]);
+
+  useEffect(() => {
+    if (!citation && readerChapter?.number === displayedChapter && readingOffset.current !== null) {
+      readerCopyRef.current?.scrollTo({ top: readingOffset.current, behavior: "instant" });
+      readingOffset.current = null;
+    }
+    if (!citation || readerChapter?.number !== citation.chapter) return;
+    const element = readerCopyRef.current?.querySelector<HTMLElement>(
+      `[data-reader-block="${citation.block}"]`,
+    );
+    if (!element || !element.textContent?.includes(citation.text)) {
+      notify("原文位置已变化，请重新提问", "info");
+      return;
+    }
+    element.classList.add("assistant-citation");
+    element.scrollIntoView({ block: "center" });
+    return () => element.classList.remove("assistant-citation");
+  }, [citation, displayedChapter, readerChapter, notify]);
 
   const moveReader = useCallback(
     (next: number) => {
       const bounded = Math.max(1, Math.min(readerMaxChapter, next));
+      readingOffset.current = null;
+      setCitation(null);
       setReaderChapterNumber(bounded);
       if (!truthMode) {
+        setConfirmedChapter(0);
         setChapter(bounded);
       }
       if (libraryRecordId) {
-        void apiRequest(`/library/${libraryRecordId}/progress`, {
+        const sync = progressQueue.current.then(() => apiRequest(`/library/${libraryRecordId}/progress`, {
           method: "PATCH",
           body: JSON.stringify({
             current_chapter: bounded,
             progress: bounded / readerMaxChapter,
           }),
-        }).catch(() => undefined);
+        }).then(() => true, () => false));
+        progressQueue.current = sync;
+        setProgressSync(sync);
       }
     },
     [libraryRecordId, readerMaxChapter, truthMode],
@@ -575,10 +649,18 @@ export function Workbench({
   };
 
   const handleChapterHorizonChange = (nextChapter: number) => {
-    if (nextChapter > readerChapterNumber && !truthMode) {
+    if (truthMode && nextChapter === readerMaxChapter) return;
+    if (truthMode) {
+      setTruthGrant("");
+      setConfirmedChapter(0);
+      setCitation(null);
+      setChapter(readerChapterNumber);
+    }
+    if (nextChapter > readerChapterNumber) {
       setSpoilerPrompt({ kind: "chapter", targetChapter: nextChapter });
       return;
     }
+    setCitation(null);
     setChapter(nextChapter);
   };
 
@@ -586,48 +668,86 @@ export function Workbench({
     if (!truthMode) {
       setSpoilerPrompt({ kind: "truth" });
     } else {
-      setTruthMode(false);
+      setCitation(null);
+      setConfirmedChapter(0);
+      setTruthGrant("");
       setChapter(readerChapterNumber);
       toast.push("已退出真相模式，恢复按当前章节显示", "info");
     }
   };
 
-  const confirmSpoilerPrompt = () => {
-    if (!spoilerPrompt) return;
-    if (spoilerPrompt.kind === "truth") {
-      setTruthMode(true);
-      setChapter(readerMaxChapter);
-      toast.push("已进入全书真相模式", "info");
-    } else {
-      setChapter(spoilerPrompt.targetChapter);
-    }
+  const cancelSpoilerPrompt = () => {
+    confirmation.current?.abort();
+    confirmation.current = null;
+    setConfirming(false);
     setSpoilerPrompt(null);
   };
 
-  const askAssistant = (event: FormEvent) => {
-    event.preventDefault();
-    const trimmed = question.trim();
-    if (!trimmed || !readerBook) return;
-    const searchableEvidence = visibleEvidence.filter((item) =>
-      `${item.title}${item.summary}${item.excerpt}`.includes(trimmed),
-    );
-    const sources =
-      searchableEvidence.length > 0
-        ? searchableEvidence.slice(0, 3)
-        : visibleEvidence.slice(0, 3);
-    const answer =
-      sources.length > 0
-        ? `截至第 ${chapter} 章，《${readerBook.work_title}》的当前结构化证据包括：${sources
-            .map((item) => `“${item.title}”——${item.summary}`)
-            .join("；")}`
-        : `《${readerBook.work_title}》目前分析到 ${analysis?.progress ?? 0}%，第 ${chapter} 章之前还没有可供回答的结构化证据。`;
-    setMessages((current) => [
-      ...current,
-      { role: "user", text: trimmed },
-      { role: "assistant", text: answer },
-    ]);
-    setQuestion("");
+  const confirmSpoilerPrompt = async () => {
+    if (!spoilerPrompt || !readerBook || confirmation.current) return;
+    if (spoilerPrompt.kind === "chapter") {
+      setCitation(null);
+      setConfirmedChapter(spoilerPrompt.targetChapter);
+      setChapter(spoilerPrompt.targetChapter);
+      setSpoilerPrompt(null);
+      return;
+    }
+    const controller = new AbortController();
+    confirmation.current = controller;
+    setConfirming(true);
+    try {
+      const result = await apiRequest<{ grant: string }>("/assistant/confirm", {
+        method: "POST", signal: controller.signal,
+        body: JSON.stringify({
+          edition_id: readerBook.edition_id, slug: readerBook.work_slug,
+          item_id: user ? libraryRecordId : null,
+          through_chapter: readerMaxChapter, truth_mode: true,
+        }),
+      });
+      if (controller.signal.aborted) return;
+      if (!result.grant) throw new Error("未取得全书阅读凭证");
+      setCitation(null);
+      setConfirmedChapter(0);
+      setTruthGrant(result.grant);
+      setChapter(readerMaxChapter);
+      setSpoilerPrompt(null);
+      toast.push("已进入全书真相模式", "info");
+    } catch (error) {
+      if (!controller.signal.aborted) toast.push(error instanceof Error ? error.message : "确认失败，请重试", "error");
+    } finally {
+      if (confirmation.current === controller) {
+        confirmation.current = null;
+        setConfirming(false);
+      }
+    }
   };
+
+  const chapterGrant = useCallback(() =>
+    readerChapterCache.current.get(`${readerBook?.edition_id}:${readerChapterNumber}`)?.assistant_grant,
+    [readerBook?.edition_id, readerChapterNumber],
+  );
+  const assistant = useBookAssistant({
+    enabled: inspectorTab === "assistant",
+    book: readerBook,
+    itemId: libraryRecordId,
+    userId: user?.id,
+    ceiling: chapter,
+    grant: chapterGrant,
+    truthGrant,
+    confirmed: chapter > readerChapterNumber && chapter <= confirmedChapter,
+    progress: progressSync,
+    ready: !!readerBook && readerChapter?.number === displayedChapter,
+    onCite: (source) => {
+      if (source.chapter > chapter) return;
+      if (!citation) readingOffset.current = readerCopyRef.current?.scrollTop ?? 0;
+      setCitation({ ...source });
+      setReaderOpen(true);
+      setReaderTocOpen(false);
+      setReaderSettingsOpen(false);
+      setTabletInspectorOpen(false);
+      setMobilePane("reader");
+    },
+  });
 
   const retryAnalysis = async () => {
     if (!analysis?.job_id || !analysis.can_manage_retry) return;
@@ -698,11 +818,12 @@ export function Workbench({
             panelRef={readerPanelRef}
             copyRef={readerCopyRef}
             readerBook={readerBook}
-            readerChapter={readerChapter ?? undefined}
+            readerChapter={readerChapter?.number === displayedChapter ? readerChapter : undefined}
             readerBlocks={readerBlocks}
             readerState={readerState}
             readerError={readerError}
-            readerChapterNumber={readerChapterNumber}
+            readerChapterNumber={displayedChapter}
+            onReturnFromCitation={citation ? () => setCitation(null) : undefined}
             readerMaxChapter={readerMaxChapter}
             readerPreferences={readerPreferences}
             readerTocOpen={readerTocOpen}
@@ -969,10 +1090,7 @@ export function Workbench({
               setInspectorTab("details");
             }}
             onJumpChapter={jumpToChapterAndRead}
-            question={question}
-            onQuestionChange={setQuestion}
-            messages={messages}
-            onAskAssistant={askAssistant}
+            assistant={assistant}
             className={cn(
               mobilePane === "inspector"
                 ? "flex md:hidden xl:flex"
@@ -1019,10 +1137,7 @@ export function Workbench({
                   jumpToChapterAndRead(target);
                   setTabletInspectorOpen(false);
                 }}
-                question={question}
-                onQuestionChange={setQuestion}
-                messages={messages}
-                onAskAssistant={askAssistant}
+                assistant={assistant}
                 className="border-l-0"
               />
             </div>
@@ -1063,7 +1178,7 @@ export function Workbench({
       {/* 防剧透二次确认弹窗 */}
       <Dialog
         open={Boolean(spoilerPrompt)}
-        onClose={() => setSpoilerPrompt(null)}
+        onClose={cancelSpoilerPrompt}
         title={
           spoilerPrompt?.kind === "truth"
             ? "确认进入真相模式？"
@@ -1071,7 +1186,7 @@ export function Workbench({
         }
         description={
           spoilerPrompt?.kind === "truth"
-            ? "真相模式会显示全书身份、动机和案件结论。"
+            ? "助手将使用全书原文和已有的整书分析，揭示人物身份、作案手法和结局。退出后会隐藏真相模式的问答。"
             : `你的阅读进度目前停留在第 ${readerChapterNumber} 章，确定查看第 ${spoilerPrompt?.targetChapter ?? chapter} 章的档案信息吗？`
         }
       >
@@ -1084,16 +1199,17 @@ export function Workbench({
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => setSpoilerPrompt(null)}
+              onClick={cancelSpoilerPrompt}
             >
               取消
             </Button>
             <Button
               variant="danger"
               size="sm"
+              disabled={confirming}
               onClick={confirmSpoilerPrompt}
             >
-              确认查看
+              {confirming ? "正在确认…" : "确认查看"}
             </Button>
           </div>
         </div>

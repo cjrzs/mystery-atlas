@@ -22,7 +22,11 @@
 
 ## AI 分析和知识图谱
 
-[引擎 2.0 使用与实测](docs/analysis-v2.md) · [模型配置及任务恢复](docs/analysis-pipeline.md)
+[引擎 2.0 使用与实测](docs/analysis-v2.md) · [模型配置及任务恢复](docs/analysis-pipeline.md) · [本书助手与防剧透范围](docs/reader-assistant.md)
+
+## 长篇混合检索
+
+在项目根目录执行 `.venv/bin/python scripts/fetch-retrieval-models.py` 安装本地向量、精排模型和分词器。首次启动后自动为已有书籍建立索引。点击助手顶部的仪表图标可以查看费用。[部署、预算与计费说明](docs/reader-assistant.md) · [长篇对照测试](docs/hybrid-benchmark.md)
 
 ## 本地启动
 

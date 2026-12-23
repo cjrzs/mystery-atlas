@@ -1,6 +1,6 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from ..analysis_dispatch import schedule_analysis
 from ..analysis_retry import can_manage_analysis, can_retry_from_checkpoint
@@ -112,14 +112,17 @@ def get_private_reader(
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ) -> ReaderResponse:
-    _, work, edition, book_import = private_reader_source(item_id, user, session)
-    return reader_response(work, edition, book_import)
+    item, work, edition, book_import = private_reader_source(item_id, user, session)
+    return reader_response(work, edition, book_import).model_copy(
+        update={"current_chapter": item.current_chapter}
+    )
 
 
 def private_reader_source(
     item_id: str,
     user: User,
     session: Session,
+    *, metadata_only: bool = False,
 ) -> tuple[PrivateLibraryBook, Work, Edition, BookImport]:
     item = session.get(PrivateLibraryBook, item_id)
     if item is None or item.user_id != user.id:
@@ -129,7 +132,7 @@ def private_reader_source(
     if work is None or edition is None:
         raise HTTPException(status_code=404, detail="书籍版本不可用")
     book_import = session.scalar(
-        select(BookImport)
+        (select(BookImport).options(defer(BookImport.chapters)) if metadata_only else select(BookImport))
         .where(BookImport.edition_id == edition.id)
         .where(BookImport.finalized_at.is_not(None))
     )

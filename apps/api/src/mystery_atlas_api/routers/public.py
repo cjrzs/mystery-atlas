@@ -1,8 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from ..analysis_views import count_work_clues, graph_for_work, workbench_analysis
+from ..assistant_tokens import issue
 from ..database import get_session
 from ..knowledge import KnowledgeGraph, graph_data
 from ..models import (
@@ -102,6 +103,7 @@ def public_reader_source(
     slug: str,
     edition_id: str | None,
     session: Session,
+    *, metadata_only: bool = False,
 ) -> tuple[Work, Edition, BookImport]:
     work = session.scalar(
         select(Work).where(Work.slug == slug, Work.visibility == "public")
@@ -120,7 +122,7 @@ def public_reader_source(
     if edition is None:
         raise HTTPException(status_code=404, detail="暂无可读版本")
     book_import = session.scalar(
-        select(BookImport)
+        (select(BookImport).options(defer(BookImport.chapters)) if metadata_only else select(BookImport))
         .where(BookImport.edition_id == edition.id)
         .where(BookImport.finalized_at.is_not(None))
     )
@@ -138,12 +140,15 @@ def get_reader_chapter(
     slug: str,
     chapter_number: int,
     edition_id: str | None = None,
+    assistant_scope: bool = False,
     session: Session = Depends(get_session),
 ) -> ReaderChapter:
     _, _, book_import = public_reader_source(slug, edition_id, session)
     chapter = reader_chapter(book_import, chapter_number)
     if chapter is None:
         raise HTTPException(status_code=404, detail="章节不存在")
+    if assistant_scope:
+        chapter.assistant_grant = issue(book_import, "public", chapter_number, "public-scope")
     return chapter
 
 

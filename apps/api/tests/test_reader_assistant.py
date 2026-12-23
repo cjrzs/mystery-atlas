@@ -1,0 +1,763 @@
+import json
+from datetime import UTC, datetime
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, delete
+from sqlalchemy.orm import Session
+
+from mystery_atlas_api import assistant_model
+from mystery_atlas_api.assistant_context import MAX_CONTEXT, Passage, retrieve
+from mystery_atlas_api.config import get_settings
+from mystery_atlas_api.database import Base, get_session
+from mystery_atlas_api.models import (
+    AnalysisJob,
+    AssistantConversation,
+    AssistantTurn,
+    BookImport,
+    Edition,
+    PrivateLibraryBook,
+    User,
+    Work,
+)
+from mystery_atlas_api.routers import assistant, library, public
+from mystery_atlas_api.security import get_optional_user
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+    engine = create_engine(
+        f"sqlite:///{tmp_path}/reader.db", connect_args={"check_same_thread": False}
+    )
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        for key in ("open", "other", "mine"):
+            visibility = "private" if key == "mine" else "public"
+            db.add(Work(id=key, slug=key, title="测试", author="作者", visibility=visibility))
+            db.add(
+                Edition(
+                    id=key, work_id=key, title="原版", source_format="txt", visibility=visibility
+                )
+            )
+            db.add(
+                BookImport(
+                    user_id="reader",
+                    work_id=key,
+                    edition_id=key,
+                    original_name="book.txt",
+                    stored_path=key,
+                    source_format="txt",
+                    content_hash=key,
+                    size_bytes=50,
+                    visibility=visibility,
+                    finalized_at=datetime.now(UTC),
+                    chapters=[
+                        {"number": 1, "text": "门外下着雨。\n\n小芸拿着一把绿伞。"},
+                        {"number": 2, "text": "结局暗号紫鹭七三。"},
+                    ],
+                )
+            )
+            db.add(
+                PrivateLibraryBook(
+                    id=key,
+                    user_id="reader",
+                    work_id=key,
+                    edition_id=key,
+                    object_key=key,
+                    current_chapter=1,
+                )
+            )
+        db.add(
+            PrivateLibraryBook(
+                id="another-copy",
+                user_id="other-reader",
+                work_id="open",
+                edition_id="open",
+                object_key="other-open",
+                current_chapter=1,
+            )
+        )
+        db.add(
+            AnalysisJob(
+                work_id="open",
+                edition_id="open",
+                track="full",
+                stage="completed",
+                status="completed",
+                result_summary={
+                    "edition_id": "open",
+                    "work_id": "open",
+                    "truth": "紫鹭七三",
+                    "chapters": [
+                        {
+                            "chapter_number": 1,
+                            "people": [
+                                {
+                                    "name": "小芸",
+                                    "role": "全书身份",
+                                    "citations": [
+                                        {
+                                            "verified": True,
+                                            "chapter": 1,
+                                            "excerpt": "小芸拿着一把绿伞。",
+                                        }
+                                    ],
+                                }
+                            ],
+                        },
+                        {"chapter_number": 2, "summary": "紫鹭七三"},
+                    ],
+                },
+            )
+        )
+        db.commit()
+
+    def session():
+        with Session(engine) as db:
+            yield db
+
+    app = FastAPI()
+    for module in (assistant, public, library):
+        app.include_router(module.router)
+    app.dependency_overrides[get_session] = session
+    monkeypatch.setattr(get_settings(), "ai_base_url", "https://example.invalid")
+    monkeypatch.setattr(get_settings(), "ai_reading_model", "test")
+    calls = []
+
+    async def model(_client, _settings, prompt, data, _limit):
+        calls.append((prompt, data))
+        if prompt == assistant_model.CHECK:
+            yield "YES"
+        else:
+            yield '{"text":"小芸'
+            yield '拿着绿伞。","refs":[2]}\n'
+
+    monkeypatch.setattr(assistant_model, "generate", model)
+    with TestClient(app) as client:
+        client.session_factory = lambda: Session(engine)
+        client.calls = calls
+        yield client
+    engine.dispose()
+
+
+def payload(book="open", **kwargs):
+    return {
+        "slug": book,
+        "edition_id": book,
+        "through_chapter": 1,
+        "question": "小芸拿着什么？",
+        **kwargs,
+    }
+
+
+def events(api, **kwargs):
+    response = api.post("/assistant", json=payload(**kwargs))
+    assert response.status_code == 200, response.text
+    assert "no-store" in response.headers["cache-control"]
+    return [json.loads(line) for line in response.iter_lines()]
+
+
+def test_grounded_stream_and_signed_history(api):
+    start, delta, done = events(api)
+    assert [start["type"], delta["type"], done["type"]] == ["start", "delta", "done"]
+    assert delta["sources"] == [{"chapter": 1, "block": 2, "text": "小芸拿着一把绿伞。"}]
+    token = done["conversation"]
+    events(api, question="什么颜色？", conversation=token)
+    assert api.calls[2][1]["history"] == [{"question": "小芸拿着什么？", "answer": delta["text"]}]
+    serialized = json.dumps(api.calls, ensure_ascii=False)
+    assert "紫鹭" not in serialized and "全书身份" not in serialized
+    for body in (payload("other", conversation=token), payload(conversation=token + "A")):
+        assert api.post("/assistant", json=body).status_code == 409
+    api.cookies.clear()
+    assert api.post("/assistant", json=payload(conversation=token)).status_code == 409
+    assert len(api.calls) == 4
+
+
+def test_guest_scope_and_rollback(api):
+    assert api.post("/assistant", json=payload(through_chapter=2)).status_code == 403
+    assert api.post("/assistant", json=payload(through_chapter=3)).status_code == 409
+    assert api.post("/assistant", json=payload(history=["紫鹭"])).status_code == 422
+    assert api.post("/assistant", json=payload(question="  ")).status_code == 422
+    assert api.post("/assistant", json=payload("mine")).status_code == 404
+    grant = api.get("/works/open/reader/chapters/2?assistant_scope=true").json()["assistant_grant"]
+    assert (
+        api.post("/assistant", json=payload("other", through_chapter=2, grant=grant)).status_code
+        == 409
+    )
+    assert not api.calls
+    token = events(api, through_chapter=2, grant=grant)[-1]["conversation"]
+    assert "紫鹭" in str(api.calls)
+    assert api.post("/assistant", json=payload(conversation=token)).status_code == 409
+
+
+def test_authenticated_private_book_requires_owner_progress_or_confirmation(api):
+    body = payload("mine", item_id="mine", through_chapter=2)
+    assert api.post("/assistant", json=body).status_code == 401
+    api.app.dependency_overrides[get_optional_user] = lambda: User(id="outsider")
+    assert api.post("/assistant", json=body).status_code == 404
+    api.app.dependency_overrides[get_optional_user] = lambda: User(id="reader")
+    assert api.post("/assistant", json=body).status_code == 403
+    assert api.post("/assistant", json=payload("open", through_chapter=2)).status_code == 409
+    assert not api.calls
+    grant = api.post(
+        "/assistant/confirm", json={k: v for k, v in body.items() if k != "question"}
+    ).json()["grant"]
+    assert api.post("/assistant", json={**body, "grant": grant}).status_code == 200
+    assert "紫鹭" in str(api.calls)
+    assert api.post("/assistant", json=body).status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("refs", "verdict"), [([3], "YES"), ([1], "NO"), ([1], "QUOTE 结局暗号紫鹭七三。"), ([], "YES")]
+)
+def test_unverified_claim_never_streams(api, monkeypatch, refs, verdict):
+    async def unsafe(_client, _settings, prompt, _data, _limit):
+        if prompt == assistant_model.CHECK:
+            yield verdict
+        else:
+            yield json.dumps({"text": "紫鹭七三", "refs": refs})
+
+    monkeypatch.setattr(assistant_model, "generate", unsafe)
+    rows = events(api)
+    assert rows[1]["sources"] == []
+    assert "紫鹭" not in str(rows)
+
+
+def test_transport_failure_does_not_create_history_or_leak_secrets(api, monkeypatch):
+    async def fail(*args):
+        raise httpx.ReadTimeout("upstream secret")
+        yield
+
+    monkeypatch.setattr(assistant_model, "generate", fail)
+    rows = events(api)
+    assert [r["type"] for r in rows] == ["start", "error"]
+    assert "secret" not in str(rows)
+    monkeypatch.setattr(get_settings(), "ai_reading_model", "")
+    assert api.post("/assistant", json=payload()).status_code == 503
+
+
+def test_long_book_retrieval_graph_and_context_budget():
+    blocks = [Passage(1, i, "雪" * 300) for i in range(1, 400)]
+    blocks[303] = Passage(1, 304, "侦探举起手杖。")
+    blocks[350] = Passage(1, 351, "一串关键的脚印。")
+    selected = retrieve(blocks, {1: {"一串关键的脚印"}}, "他举起什么？", "侦探")
+    assert blocks[303] in selected and blocks[350] in selected
+    assert sum(len(p.text) + 32 for p in selected) <= MAX_CONTEXT
+
+
+def test_verifier_can_replace_overstatement_only_with_exact_passage(api, monkeypatch):
+    async def model(_client, _settings, prompt, _data, _limit):
+        if prompt == assistant_model.CHECK:
+            yield "QUOTE 门外下着雨。"
+        else:
+            yield '{"text":"暴雨持续了一整夜。","refs":[1]}'
+
+    monkeypatch.setattr(assistant_model, "generate", model)
+    rows = events(api)
+    assert rows[1]["text"] == "原文写道「门外下着雨。」"
+    assert "暴雨" not in str(rows)
+
+
+def test_empty_or_invalid_model_output_fails_closed(api, monkeypatch):
+    async def malformed(*args):
+        yield "不能直接显示的模型内容"
+
+    monkeypatch.setattr(assistant_model, "generate", malformed)
+    rows = events(api)
+    assert [row["type"] for row in rows] == ["start", "error"]
+    assert "模型内容" not in str(rows)
+
+
+def test_history_is_limited_to_recent_complete_turns(api):
+    token = None
+    for n in range(8):
+        token = events(api, question=f"问题{n}", conversation=token)[-1]["conversation"]
+    assert [t["question"] for t in api.calls[-2][1]["history"]] == [f"问题{n}" for n in range(1, 7)]
+
+
+def test_same_edition_graph_uses_only_verified_visible_citations(api, monkeypatch):
+    async def check(_settings, _question, _history, ceiling, blocks, anchors):
+        assert ceiling == 1
+        assert anchors == {1: {"小芸拿着一把绿伞。"}}
+        assert [p.chapter for p in blocks] == [1, 1]
+        yield {"text": "已核实", "sources": []}
+
+    monkeypatch.setattr(assistant, "answer", check)
+    assert events(api)[-1]["type"] == "done"
+
+
+def history_scope(book="open", **extra):
+    body = payload(book, **extra)
+    del body["question"]
+    return body
+
+
+def test_mixed_history_hides_future_text_titles_citations_counts_and_context(api):
+    early = history_scope()
+    grant = api.get("/works/open/reader/chapters/2?assistant_scope=true").json()["assistant_grant"]
+    late = {**early, "through_chapter": 2, "grant": grant}
+    first = events(api)[-1]
+    path = "/assistant/history"
+    original = api.post(path, json=early).json()["items"]
+    assert original[0]["id"] == first["id"]
+    last = events(
+        api,
+        question="紫鹭七三在哪里？",
+        through_chapter=2,
+        grant=grant,
+        conversation=first["conversation"],
+    )[-1]
+    assert first["id"] == last["id"]
+    target = f"{path}/{first['id']}"
+    assert api.patch(target, json={**late, "title": "紫鹭的真相"}).status_code == 204
+    hidden = events(api, question="暗号是什么？", through_chapter=2, grant=grant)[-1]
+    assert api.post(path, json=early).json()["items"] == original
+    assert api.post(path + "/open", json={**early, "id": hidden["id"]}).status_code == 404
+    assert api.request("DELETE", f"{path}/{hidden['id']}", json=early).status_code == 404
+    assert api.patch(f"{path}/{hidden['id']}", json={**early, "title": "改名"}).status_code == 404
+    detail = api.post(path + "/open", json={**early, "id": first["id"]}).json()
+    assert len(detail["turns"]) == 1
+    assert detail["turns"][0]["parts"][0]["sources"][0]["block"] == 2
+    assert "紫鹭" not in str(detail)
+    assert (
+        api.post(
+            path + "/open", json={**early, "id": first["id"], "before": last["turn_id"]}
+        ).status_code
+        == 404
+    )
+    api.calls.clear()
+    saved = events(api, question="什么颜色？", conversation=detail["conversation"])[-1]
+    assert saved["id"] == first["id"]
+    assert len(api.calls[0][1]["history"]) == 1
+    assert "紫鹭" not in str(api.calls)
+    assert "紫鹭的真相" in api.post(path, json=late).text
+    full = api.post(path + "/open", json={**late, "id": first["id"]}).json()
+    assert [t["through_chapter"] for t in full["turns"]] == [1, 2, 1]
+    assert api.request("DELETE", target, json=early).status_code == 204
+    assert api.post(path + "/open", json={**late, "id": first["id"]}).status_code == 404
+    assert (
+        api.post("/assistant", json=payload(conversation=saved["conversation"])).status_code == 404
+    )
+
+
+def test_book_account_and_guest_separation(api):
+    path = "/assistant/history"
+    guest = events(api)[-1]
+    assert api.post(path, json=history_scope("other")).json()["items"] == []
+    api.app.dependency_overrides[get_optional_user] = lambda: User(id="reader")
+    scope = history_scope(item_id="open")
+    assert api.post(path, json=scope).json()["items"] == []
+    assert api.post(path + "/open", json={**scope, "id": guest["id"]}).status_code == 404
+    owner = events(api, item_id="open")[-1]
+    assert api.post(path + "/open", json=scope).json()["id"] == owner["id"]
+    api.cookies.clear()
+    assert api.post(path + "/open", json=scope).json()["id"] == owner["id"]
+    api.app.dependency_overrides[get_optional_user] = lambda: User(id="other-reader")
+    other = history_scope(item_id="another-copy")
+    for body in [scope, other]:
+        assert api.post(path + "/open", json={**body, "id": owner["id"]}).status_code == 404
+        assert api.patch(f"{path}/{owner['id']}", json={**body, "title": "非法"}).status_code == 404
+        assert api.request("DELETE", f"{path}/{owner['id']}", json=body).status_code == 404
+    assert api.post(path, json=other).json()["items"] == []
+    assert (
+        api.post(
+            "/assistant", json=payload(item_id="another-copy", conversation=owner["conversation"])
+        ).status_code
+        == 409
+    )
+    api.app.dependency_overrides.pop(get_optional_user)
+    assert api.post(path, json=history_scope()).json()["items"] == []
+
+
+def test_history_rejects_grant_bypass_and_stale_continuations(api):
+    bad = history_scope(through_chapter=2)
+    assert api.post("/assistant/history", json=bad).status_code == 403
+    assert api.post("/assistant/history/open", json=bad).status_code == 403
+    token = events(api)[-1]["conversation"]
+    events(api, conversation=token)
+    assert api.post("/assistant", json=payload(conversation=token)).status_code == 409
+    assert api.post("/assistant/history/open", json=history_scope()).json()["more"] is False
+
+
+def test_failed_completion_never_creates_partial_session(api, monkeypatch):
+    async def broken(*args):
+        yield {"text": "尚未完成", "sources": []}
+        raise httpx.ReadTimeout("secret")
+
+    monkeypatch.setattr(assistant, "answer", broken)
+    assert [e["type"] for e in events(api)] == ["start", "delta", "error"]
+    assert api.post("/assistant/history", json=history_scope()).json()["items"] == []
+
+
+def test_history_paging_and_deletion_during_generation(api, monkeypatch):
+    async def short(*args):
+        yield {"text": "绿伞", "sources": []}
+
+    monkeypatch.setattr(assistant, "answer", short)
+    for n in range(21):
+        current = events(api, question=f"独立会话{n}")[-1]
+    page1 = api.post("/assistant/history", json=history_scope()).json()
+    page2 = api.post("/assistant/history", json=history_scope(offset=20)).json()
+    assert page1["more"] and not page2["more"]
+    assert len({x["id"] for x in page1["items"] + page2["items"]}) == 21
+    for n in range(31):
+        current = events(api, question=f"续问{n}", conversation=current["conversation"])[-1]
+    path = "/assistant/history/open"
+    scope = history_scope(id=current["id"])
+    newest = api.post(path, json=scope).json()
+    older = api.post(path, json={**scope, "before": newest["turns"][0]["id"]}).json()
+    assert newest["more"] and len(newest["turns"]) == 30
+    assert not older["more"] and len(older["turns"]) == 2
+    assert older["turns"][-1]["question"] == "续问0"
+    assert newest["turns"][0]["question"] == "续问1"
+
+    async def deleted(*args):
+        yield {"text": "已经生成", "sources": []}
+        with api.session_factory() as db:
+            db.execute(delete(AssistantTurn).where(AssistantTurn.conversation_id == current["id"]))
+            db.execute(
+                delete(AssistantConversation).where(AssistantConversation.id == current["id"])
+            )
+            db.commit()
+
+    monkeypatch.setattr(assistant, "answer", deleted)
+    assert events(api, conversation=current["conversation"])[-1]["type"] == "error"
+    assert api.post(path, json=scope).status_code == 404
+
+
+def test_reject_future_citations_before_streaming_and_replaying(api, monkeypatch):
+    injected = {"text": "越界消息", "sources": [{"chapter": 2, "block": 1, "text": "紫鹭"}]}
+    saved = events(api)[-1]
+    with api.session_factory() as db:
+        db.get(AssistantTurn, saved["turn_id"]).parts = [injected]
+        db.commit()
+    response = api.post("/assistant/history/open", json=history_scope(id=saved["id"]))
+    assert response.status_code == 409
+    assert "紫鹭" not in response.text
+    assert (
+        api.post("/assistant", json=payload(conversation=saved["conversation"])).status_code == 409
+    )
+
+    async def invalid(*args):
+        yield injected
+
+    monkeypatch.setattr(assistant, "answer", invalid)
+    rows = events(api)
+    assert [row["type"] for row in rows] == ["start", "error"]
+    assert "紫鹭" not in str(rows)
+
+
+def truth_access(api, **kwargs):
+    body = history_scope(through_chapter=2, truth_mode=True, **kwargs)
+    response = api.post("/assistant/confirm", json=body)
+    assert response.status_code == 200
+    return {**body, "grant": response.json()["grant"]}
+
+
+def install_report(api):
+    citation = {"chapter": 2, "excerpt": "结局暗号紫鹭七三。", "verified": True}
+    with api.session_factory() as db:
+        job = db.query(AnalysisJob).one()
+        job.result_summary = {
+            "work_id": "open",
+            "edition_id": "open",
+            "title": "测试",
+            "author": "作者",
+            "chapters": [
+                {"chapter_number": i, "chapter_title": str(i), "summary": "有雨"} for i in [1, 2]
+            ],
+            "investigation": [
+                {
+                    "kind": kind,
+                    "title": name,
+                    "detail": "报告专有结论" + name,
+                    "status": "inferred",
+                    "premises": ["观察绿伞"],
+                    "citations": [citation],
+                }
+                for kind, name in [
+                    ("truth", "责任归属"),
+                    ("trick", "隐藏手法"),
+                    ("deduction", "反证"),
+                ]
+            ],
+            "synthesis": {"overview": "全书概览", "foreshadowing": ["伞的伏笔"]},
+            "reconciliation": {
+                "final_claims": [
+                    {
+                        "statement": "终审结果",
+                        "reasoning": ["因果依据"],
+                        "kind": "analysis_inference",
+                        "introduced_chapter": 1,
+                        "citations": [citation],
+                    }
+                ],
+                "unsupported_claims": ["已否决的猜测"],
+            },
+            "audit": {},
+            "engine": {"calls": ["模型日志不能发送"]},
+        }
+        db.commit()
+
+
+def test_truth_requires_separate_full_grant_even_at_last_chapter(api):
+    low = history_scope(through_chapter=1, truth_mode=True)
+    assert api.post("/assistant/confirm", json=low).status_code == 403
+    normal = api.get("/works/open/reader/chapters/2?assistant_scope=true").json()["assistant_grant"]
+    truth = truth_access(api)
+    for bad in [None, normal, truth["grant"] + "x"]:
+        data = {**truth, "grant": bad}
+        for path in ["history", "history/open"]:
+            assert api.post("/assistant/" + path, json=data).status_code in (403, 409)
+        assert api.post("/assistant", json={**data, "question": "复盘"}).status_code in (403, 409)
+    assert (
+        api.post(
+            "/assistant/history", json={**truth, "slug": "other", "edition_id": "other"}
+        ).status_code
+        == 409
+    )
+    api.cookies.clear()
+    assert api.post("/assistant/history", json=truth).status_code == 409
+    api.app.dependency_overrides[get_optional_user] = lambda: User(id="reader")
+    with api.session_factory() as db:
+        db.get(PrivateLibraryBook, "open").current_chapter = 2
+        db.commit()
+    assert (
+        api.post("/assistant/history", json={**truth, "grant": None, "item_id": "open"}).status_code
+        == 403
+    )
+    assert not api.calls
+
+
+def test_truth_material_and_history_never_cross_into_normal_mode(api, monkeypatch):
+    install_report(api)
+    original = assistant_model.generate
+    monkeypatch.setattr(get_settings(), "ai_truth_model", "truth-test")
+
+    async def model(client, settings, prompt, data, limit):
+        if prompt in (assistant_model.REPLAY, assistant_model.REPLAY_CHECK):
+            assert settings.ai_reading_model == "truth-test"
+            api.calls.append((prompt, data))
+            if prompt == assistant_model.REPLAY:
+                yield '```json\n[{"section":"推理链","basis":"综合推断",'
+                yield '"text":"复盘专有回答","refs":[2,3]}]\n```'
+            else:
+                yield "YES"
+        else:
+            async for text in original(client, settings, prompt, data, limit):
+                yield text
+
+    monkeypatch.setattr(assistant_model, "generate", model)
+    first = events(api)[-1]
+    assert "报告专有结论" not in str(api.calls)
+    truth = truth_access(api)
+    path = "/assistant/history"
+    current = api.post(path + "/open", json={**truth, "id": first["id"]}).json()
+    api.calls.clear()
+    rows = events(api, **truth, question="揭示全书", conversation=current["conversation"])
+    assert rows[0]["truth_mode"] and rows[1]["report_used"]
+    assert rows[1]["basis"] == "综合推断" and rows[1]["sources"][-1]["chapter"] == 2
+    data = api.calls[0][1]
+    for key in [
+        "全书概览",
+        "责任归属",
+        "隐藏手法",
+        "反证",
+        "因果依据",
+        "观察绿伞",
+        "伞的伏笔",
+        "紫鹭七三",
+    ]:
+        assert key in str(data)
+    assert "已否决的猜测" not in str(data) and "模型日志不能发送" not in str(data)
+    assert (
+        api.patch(path + "/" + first["id"], json={**truth, "title": "真相专有标题"}).status_code
+        == 204
+    )
+    only = events(api, **truth, question="仅真相可见")[-1]
+    normal = history_scope(
+        through_chapter=2,
+        grant=api.get("/works/open/reader/chapters/2?assistant_scope=true").json()[
+            "assistant_grant"
+        ],
+    )
+    menu = api.post(path, json=normal).json()["items"]
+    assert len(menu) == 1 and menu[0]["count"] == 1
+    assert "真相专有标题" not in str(menu) and "揭示全书" not in str(menu)
+    assert api.post(path + "/open", json={**normal, "id": only["id"]}).status_code == 404
+    assert (
+        api.post(
+            "/assistant",
+            json={**normal, "question": "复述", "conversation": rows[-1]["conversation"]},
+        ).status_code
+        == 409
+    )
+    detail = api.post(path + "/open", json={**normal, "id": first["id"]}).json()
+    assert len(detail["turns"]) == 1 and "复盘专有回答" not in str(detail)
+    api.calls.clear()
+    events(api, **normal, question="继续", conversation=detail["conversation"])
+    assert "复盘专有回答" not in str(api.calls) and "全书概览" not in str(api.calls)
+    assert "真相专有标题" in api.post(path, json=truth).text
+
+
+@pytest.mark.parametrize("fault", ["incomplete", "wrong_version", "failed", "wrong_book"])
+def test_truth_report_binding_and_safe_original_text_fallback(api, monkeypatch, fault):
+    install_report(api)
+    with api.session_factory() as db:
+        job = db.query(AnalysisJob).one()
+        if fault == "failed":
+            job.status = "failed"
+        elif fault == "wrong_version":
+            job.structure_version = "different"
+        elif fault == "wrong_book":
+            job.result_summary = {**job.result_summary, "edition_id": "other"}
+        else:
+            job.result_summary = {
+                **job.result_summary,
+                "chapters": job.result_summary["chapters"][:1],
+            }
+        db.commit()
+
+    async def model(client, settings, prompt, data, limit):
+        if prompt == assistant_model.REPLAY_CHECK:
+            yield "YES"
+        else:
+            assert data["analysis"] == [] and len(data["sources"]) == 3
+            yield '{"section":"追问","basis":"原文明示","text":"有雨","refs":[1]}'
+
+    monkeypatch.setattr(assistant_model, "generate", model)
+    assert events(api, **truth_access(api))[1]["report_used"] is False
+
+
+def test_replay_rechecks_missing_sections_and_ignores_fabricated_sources(api, monkeypatch):
+    install_report(api)
+
+    async def model(client, settings, prompt, data, limit):
+        if prompt == assistant_model.REPLAY_CHECK:
+            yield "NO" if data["text"] == "无依据" else "YES"
+        elif prompt == assistant_model.REPLAY:
+            yield '{"section":"动机","basis":"综合推断","text":"伪造","refs":[999]}\n'
+            yield '{"section":"诡计还原","basis":"综合推断","text":"无依据","refs":[1]}\n'
+            yield '{"section":"案件真相","basis":"原文明示","text":"真相","refs":[3]}'
+        else:
+            assert prompt == assistant_model.SUPPLEMENT
+            assert "案件真相" not in data["missing"]
+            for section in data["missing"]:
+                yield (
+                    json.dumps(
+                        {"section": section, "basis": "综合推断", "text": section, "refs": [1, 2]}
+                    )
+                    + "\n"
+                )
+
+    monkeypatch.setattr(assistant_model, "generate", model)
+    rows = events(api, **truth_access(api), question="完整复盘全书")
+    assert {p["section"] for p in rows[1:-1]} == set(assistant_model.REVIEW_SECTIONS)
+    assert "无依据" not in str(rows) and "伪造" not in str(rows)
+
+
+def test_legacy_last_chapter_is_hidden_until_truth_confirmation(api):
+    normal = history_scope(
+        through_chapter=2,
+        grant=api.get("/works/open/reader/chapters/2?assistant_scope=true").json()[
+            "assistant_grant"
+        ],
+    )
+    first = events(api)[-1]
+    last = events(api, **normal, question="旧版完整复盘", conversation=first["conversation"])[-1]
+    with api.session_factory() as db:
+        row = db.get(AssistantConversation, first["id"])
+        row.title_chapter = 2
+        row.title = "旧版真相标题"
+        row.title_truth_mode = None
+        for turn in db.query(AssistantTurn):
+            turn.truth_mode = None
+        db.commit()
+    regular = api.post("/assistant/history", json=normal)
+    assert "旧版" not in regular.text
+    assert regular.json()["items"][0]["count"] == 1
+    truth = truth_access(api)
+    restored = api.post("/assistant/history/open", json={**truth, "id": last["id"]}).json()
+    assert [t["truth_mode"] for t in restored["turns"]] == [False, True]
+    assert "旧版真相标题" in api.post("/assistant/history", json=truth).text
+
+
+def test_long_replay_preserves_anchored_text_early_middle_and_ending(api):
+    from mystery_atlas_api.assistant_truth import (
+        SOURCE_BUDGET,
+        build_replay,
+        completed_report,
+        report_entries,
+    )
+
+    install_report(api)
+    with api.session_factory() as db:
+        book = db.query(BookImport).filter_by(edition_id="open").one()
+        report = completed_report(db, book)
+        assert report
+    blocks = [Passage(1, i + 1, "雪" * 470) for i in range(350)]
+    blocks += [Passage(2, i + 1, "雨" * 470) for i in range(350)]
+    blocks[10] = Passage(1, 11, "失物招领处的纸条")
+    blocks[504] = Passage(2, 155, "结局暗号紫鹭七三。")
+    blocks[-1] = Passage(2, 350, "尾声")
+    replay = build_replay(report, blocks, "失物招领处的纸条", "")
+    assert not replay["complete_text"]
+    assert {11, 505, 700}.issubset(replay["sources"])
+    assert sum(len(r["text"]) + 42 for r in replay["sources"].values()) <= SOURCE_BUDGET
+    entries = list(report_entries(replay))
+    assert {e["section"] for e in entries} == {"案件真相", "诡计还原", "推理链"}
+    assert all(
+        e["sources"] == [{"chapter": 2, "block": 155, "text": "结局暗号紫鹭七三。"}]
+        for e in entries
+    )
+
+
+def test_private_truth_mode_checks_owner_and_cannot_use_ordinary_grant(api):
+    api.app.dependency_overrides[get_optional_user] = lambda: User(id="reader")
+    body = history_scope("mine", item_id="mine", through_chapter=2)
+    ordinary = api.post("/assistant/confirm", json=body).json()["grant"]
+    truth = truth_access(api, book="mine", item_id="mine")
+    assert api.post("/assistant/history", json={**truth, "grant": ordinary}).status_code == 409
+    assert api.post("/assistant/history", json=truth).status_code == 200
+    api.app.dependency_overrides[get_optional_user] = lambda: User(id="other-reader")
+    assert api.post("/assistant/history", json=truth).status_code == 404
+    assert api.post("/assistant/confirm", json={**body, "truth_mode": True}).status_code == 404
+
+
+def test_usage_ledger_filters_reader_chapter_and_mode(api, monkeypatch):
+    from mystery_atlas_api.assistant_usage import active_meter
+
+    async def measured(*args):
+        active_meter.get().calls.append(
+            {
+                "prompt_tokens": 80,
+                "cached_tokens": 12,
+                "completion_tokens": 20,
+                "cost_units": 600,
+                "measured": True,
+            }
+        )
+        yield {"text": "绿伞", "sources": []}
+
+    monkeypatch.setattr(assistant, "answer", measured)
+    monkeypatch.setattr(assistant, "replay", measured)
+    first = events(api)[-1]
+    assert first["usage"]["estimated_cny"] == 0.000006
+    truth = truth_access(api)
+    events(api, **truth)
+    events(api, book="other")
+
+    def totals(**kw):
+        return api.post("/assistant/usage", json=history_scope(**kw)).raise_for_status().json()
+
+    summary = totals(id=first["id"])
+    assert summary["thread"]["requests"] == summary["book"]["requests"] == 1
+    assert summary["account"]["requests"] == 2
+    assert api.post("/assistant/usage", json=truth).json()["book"]["requests"] == 2
+    restored = api.post("/assistant/history/open", json=history_scope(id=first["id"])).json()
+    assert restored["turns"][0]["usage"] == first["usage"]
+    api.cookies.clear()
+    assert totals()["account"]["requests"] == 0
+    assert api.post("/assistant/usage", json=history_scope(id=first["id"])).status_code == 404

@@ -1,7 +1,9 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .database import Base
@@ -335,3 +337,71 @@ class Notification(TimestampMixin, Base):
     body: Mapped[str] = mapped_column(Text, default="")
     link: Mapped[str] = mapped_column(String(500), default="")
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AssistantConversation(TimestampMixin, Base):
+    __tablename__ = "assistant_conversations"
+    __table_args__ = (
+        CheckConstraint(
+            "(user_id IS NULL AND guest_id IS NOT NULL) OR "
+            "(user_id IS NOT NULL AND guest_id IS NULL)",
+            name="ck_assistant_one_reader",
+        ),
+        Index("ix_assistant_reader_book", "user_id", "guest_id", "import_id", "structure_version"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    guest_id: Mapped[str | None] = mapped_column(String(64))
+    import_id: Mapped[str] = mapped_column(ForeignKey("book_imports.id", ondelete="CASCADE"))
+    structure_version: Mapped[str] = mapped_column(String(80))
+    title: Mapped[str | None] = mapped_column(String(80))
+    title_truth_mode: Mapped[bool | None] = mapped_column()
+    title_chapter: Mapped[int | None] = mapped_column(Integer)
+    last_position: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class AssistantTurn(TimestampMixin, Base):
+    __tablename__ = "assistant_turns"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "position", name="uq_assistant_turn_position"),
+        CheckConstraint("through_chapter >= 1", name="ck_assistant_chapter"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("assistant_conversations.id", ondelete="CASCADE")
+    )
+    position: Mapped[int] = mapped_column(Integer)
+    truth_mode: Mapped[bool | None] = mapped_column()
+    through_chapter: Mapped[int] = mapped_column(Integer)
+    question: Mapped[str] = mapped_column(Text)
+    parts: Mapped[list] = mapped_column(JSON)
+
+
+class AssistantUsage(TimestampMixin, Base):
+    """No prompt or model text is retained in the ledger."""
+
+    __tablename__ = "assistant_usage"
+    __table_args__ = (
+        Index("ix_usage_scope", "reader", "import_id", "structure_version", "through_chapter"),
+        Index("ix_usage_thread", "conversation_id", "turn_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    reader: Mapped[str] = mapped_column(String(120))
+    import_id: Mapped[str] = mapped_column(ForeignKey("book_imports.id", ondelete="CASCADE"))
+    structure_version: Mapped[str] = mapped_column(String(80))
+    through_chapter: Mapped[int] = mapped_column(Integer)
+    truth_mode: Mapped[bool] = mapped_column()
+    conversation_id: Mapped[str | None] = mapped_column(String(36))
+    turn_id: Mapped[str | None] = mapped_column(String(36))
+    status: Mapped[str] = mapped_column(String(16))
+    prompt_tokens: Mapped[int] = mapped_column(Integer)
+    cached_tokens: Mapped[int] = mapped_column(Integer)
+    completion_tokens: Mapped[int] = mapped_column(Integer)
+    cost_units: Mapped[int | None] = mapped_column(Integer)
+    elapsed_ms: Mapped[int] = mapped_column(Integer)
+    estimated: Mapped[bool] = mapped_column()
+    calls: Mapped[list] = mapped_column(JSON)
+    retrieval: Mapped[dict] = mapped_column(JSON)

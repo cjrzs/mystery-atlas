@@ -161,6 +161,7 @@ class ReaderChapterSummary(BaseModel):
 
 
 class ReaderChapter(BaseModel):
+    assistant_grant: str | None = None
     number: int
     title: str
     text: str
@@ -175,6 +176,7 @@ class ReaderChapter(BaseModel):
 
 
 class ReaderResponse(BaseModel):
+    current_chapter: int = 1
     work_id: str
     work_slug: str
     work_title: str

@@ -1,6 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import NonNegativeFloat
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -21,6 +22,13 @@ class Settings(BaseSettings):
     first_user_admin: bool = False
     upload_dir: str = ".data/uploads"
     max_upload_mb: int = 50
+    retrieval_database_url: str = ""
+    retrieval_dir: str = ".data/retrieval"
+    retrieval_threads: int = 4
+    retrieval_enabled: bool = True
+    retrieval_redis: bool = False
+    retrieval_redis_url: str = ""
+    reader_prices: dict[str, tuple[NonNegativeFloat, NonNegativeFloat, NonNegativeFloat]] = {}
     ai_provider: str = "openai-compatible"
     ai_base_url: str = ""
     ai_api_key: str = ""

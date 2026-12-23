@@ -26,6 +26,7 @@ from ..models import (
     utcnow,
 )
 from ..parsers import parse_book
+from ..retrieval_index import schedule_index
 from ..schemas import (
     AnalysisJobDetailResponse,
     BookImportResponse,
@@ -323,6 +324,8 @@ def finalize_import(
     )
     session.commit()
     session.refresh(book_import)
+    if book_import.finalized_at and not book_import.structure_requires_review:
+        schedule_index(book_import.id)
     return book_import
 
 
@@ -382,6 +385,8 @@ def review_import_structure(
 
     session.commit()
     session.refresh(book_import)
+    if book_import.finalized_at and not book_import.structure_requires_review:
+        schedule_index(book_import.id)
     return book_import
 
 

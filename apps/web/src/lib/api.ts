@@ -98,6 +98,7 @@ export type LibraryItem = {
 };
 
 export type ReaderChapter = {
+  assistant_grant?: string;
   number: number;
   title: string;
   text: string;
@@ -141,6 +142,7 @@ export type ReaderBlock = {
 };
 
 export type ReaderBook = {
+  current_chapter?: number;
   work_id: string;
   work_slug: string;
   work_title: string;

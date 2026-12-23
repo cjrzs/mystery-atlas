@@ -11,3 +11,5 @@ os.environ["MYSTERY_ATLAS_SESSION_SECRET"] = "test-session-secret-with-at-least-
 os.environ["MYSTERY_ATLAS_AI_BASE_URL"] = ""
 os.environ["MYSTERY_ATLAS_AI_READING_MODEL"] = ""
 os.environ["MYSTERY_ATLAS_AI_TRUTH_MODEL"] = ""
+
+os.environ["MYSTERY_ATLAS_RETRIEVAL_DIR"] = str(TEST_ROOT / "models")

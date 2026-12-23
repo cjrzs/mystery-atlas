@@ -1,13 +1,12 @@
 "use client";
 
-import type { FormEvent } from "react";
+import { BookAssistant } from "./book-assistant";
+import type { Assistant } from "./use-book-assistant";
 import {
   ArrowUpRight,
-  Bot,
   FileCheck2,
   GitBranch,
   PanelRightClose,
-  ArrowUp,
   Sparkles,
   UserRound,
 } from "lucide-react";
@@ -93,10 +92,7 @@ type InspectorPanelProps = {
   visibleEvidence: WorkbenchAnalysis["evidence"];
   onSelectEntity: (selection: Selection) => void;
   onJumpChapter: (chapter: number) => void;
-  question: string;
-  onQuestionChange: (value: string) => void;
-  messages: { role: "user" | "assistant"; text: string }[];
-  onAskAssistant: (event: FormEvent) => void;
+  assistant: Assistant;
   className?: string;
 };
 
@@ -112,10 +108,7 @@ export function InspectorPanel({
   visibleEvidence,
   onSelectEntity,
   onJumpChapter,
-  question,
-  onQuestionChange,
-  messages,
-  onAskAssistant,
+  assistant,
   className,
 }: InspectorPanelProps) {
   return (
@@ -255,64 +248,7 @@ export function InspectorPanel({
 
       {/* 防剧透助手页签 */}
       {tab === "assistant" && (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex items-center gap-3 border-b border-line/70 px-4 py-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-[#7aa8ff] via-[#5b6cff] to-[#9a4fd0] text-white shadow-[inset_0_0.5px_0_rgb(255_255_255/0.4)]">
-              <Bot size={17} />
-            </span>
-            <div className="min-w-0 leading-tight">
-              <div className="truncate text-[14px] font-semibold text-ink">
-                {readerBook?.work_title ?? "本书"}助手
-              </div>
-              <div className="mt-0.5 text-[11px] text-ink-muted">
-                只使用第 1 至 {chapter} 章的结构化数据
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-1 flex-col overflow-y-auto px-3.5 py-4 space-y-1.5">
-            {messages.length === 0 && (
-              <div className="mx-auto max-w-[260px] py-6 text-center text-[12px] leading-relaxed text-ink-subtle">
-                你可以随时询问截至第 <strong className="text-ink">{chapter}</strong>{" "}
-                章的人物关系、疑点或线索；回答仅基于本书当前已生成的结构化证据。
-              </div>
-            )}
-            {messages.map((message, index) => (
-              <div
-                key={`${message.role}-${index}`}
-                className={cn(
-                  "max-w-[82%] rounded-[18px] px-3.5 py-2 text-[14px] leading-snug whitespace-pre-wrap animate-rise",
-                  message.role === "user"
-                    ? "self-end rounded-br-[6px] bg-teal-archive text-white"
-                    : "self-start rounded-bl-[6px] bg-ink/[0.07] text-ink",
-                )}
-              >
-                {message.text}
-              </div>
-            ))}
-          </div>
-
-          <form
-            onSubmit={onAskAssistant}
-            className="flex items-center gap-2 border-t border-line/70 px-3 py-2.5"
-          >
-            <input
-              value={question}
-              disabled={!readerBook}
-              onChange={(event) => onQuestionChange(event.target.value)}
-              placeholder="询问人物关系、线索或矛盾…"
-              className="h-9 flex-1 rounded-full bg-surface px-4 text-[14px] text-ink shadow-[inset_0_0_0_1px_var(--color-line-strong)] placeholder:text-ink-subtle transition-shadow focus:shadow-[inset_0_0_0_1px_var(--color-teal-archive),0_0_0_3px_color-mix(in_srgb,var(--color-teal-archive)_22%,transparent)] focus:outline-none disabled:opacity-50"
-            />
-            <button
-              type="submit"
-              disabled={!readerBook || !question.trim()}
-              aria-label="发送问题"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-teal-archive text-white transition-[background-color,transform,opacity] duration-200 hover:bg-teal-deep active:scale-90 disabled:bg-ink/[0.15] disabled:opacity-100 cursor-pointer"
-            >
-              <ArrowUp size={17} strokeWidth={2.6} />
-            </button>
-          </form>
-        </div>
+        <BookAssistant key={assistant.scope} chat={assistant} title={readerBook?.work_title ?? "本书"} />
       )}
 
       {/* 底部快捷切助手栏 */}
@@ -326,7 +262,7 @@ export function InspectorPanel({
             <Sparkles size={14} />
             <span>询问本书助手</span>
           </span>
-          <span className="tabular-nums text-[10px] text-ink-subtle">第 {chapter} 章内</span>
+          <span className="tabular-nums text-[10px] text-ink-subtle">{assistant.truthMode ? "全书真相" : `第 ${chapter} 章内`}</span>
         </button>
       )}
     </aside>

@@ -4,6 +4,12 @@ x-app-environment: &app-environment
   MYSTERY_ATLAS_ENVIRONMENT: production
   MYSTERY_ATLAS_DATABASE_URL: postgresql+psycopg://mystery_atlas:${MYSTERY_ATLAS_POSTGRES_PASSWORD:-mystery_atlas}@postgres:5432/mystery_atlas
   MYSTERY_ATLAS_REDIS_URL: redis://redis:6379/0
+  MYSTERY_ATLAS_RETRIEVAL_REDIS: "true"
+  MYSTERY_ATLAS_RETRIEVAL_REDIS_URL: redis://redis:6379/2
+  MYSTERY_ATLAS_RETRIEVAL_DIR: /models
+  MYSTERY_ATLAS_RETRIEVAL_ENABLED: ${MYSTERY_ATLAS_RETRIEVAL_ENABLED:-true}
+  MYSTERY_ATLAS_READER_PRICES: '${MYSTERY_ATLAS_READER_PRICES:-{}}'
+  MYSTERY_ATLAS_AI_TIMEOUT_SECONDS: ${MYSTERY_ATLAS_AI_TIMEOUT_SECONDS:-90}
   MYSTERY_ATLAS_CORS_ORIGINS: '["http://localhost:${MYSTERY_ATLAS_WEB_PORT:-3100}","http://127.0.0.1:${MYSTERY_ATLAS_WEB_PORT:-3100}"]'
   MYSTERY_ATLAS_SESSION_SECRET: ${MYSTERY_ATLAS_SESSION_SECRET:-local-docker-session-secret-change-before-public-use}
   MYSTERY_ATLAS_SESSION_COOKIE_SECURE: ${MYSTERY_ATLAS_SESSION_COOKIE_SECURE:-false}
@@ -88,6 +94,7 @@ services:
     environment: *app-environment
     volumes:
       - uploads-data:/data/uploads
+      - ./.data/retrieval:/models:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
