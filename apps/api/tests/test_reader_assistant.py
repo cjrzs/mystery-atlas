@@ -761,3 +761,63 @@ def test_usage_ledger_filters_reader_chapter_and_mode(api, monkeypatch):
     api.cookies.clear()
     assert totals()["account"]["requests"] == 0
     assert api.post("/assistant/usage", json=history_scope(id=first["id"])).status_code == 404
+
+
+def test_query_expansion_length_truncation_does_not_abort_answer():
+    import asyncio
+    import json
+
+    import httpx
+
+    from mystery_atlas_api import assistant_model as am
+    from mystery_atlas_api.assistant_context import Passage
+    from mystery_atlas_api.config import get_settings
+
+    def sse(content: str, finish: str = "stop") -> bytes:
+        chunks = [
+            f"data: {json.dumps({'choices': [{'delta': {'content': content}, 'finish_reason': None}]})}\n\n",
+            f"data: {json.dumps({'choices': [{'delta': {}, 'finish_reason': finish}]})}\n\n",
+            "data: [DONE]\n\n",
+        ]
+        return "".join(chunks).encode("utf-8")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        system = body["messages"][0]["content"]
+        if system == am.EXPAND:
+            assert body["max_tokens"] >= 200
+            return httpx.Response(200, content=sse("umbrella rain", finish="length"))
+        if system == am.ANSWER:
+            return httpx.Response(
+                200, content=sse(json.dumps({"text": "他带了绿伞。", "refs": [1]}))
+            )
+        if system == am.CHECK:
+            return httpx.Response(200, content=sse("YES"))
+        raise AssertionError(f"unexpected system prompt: {system[:40]}")
+
+    transport = httpx.MockTransport(handler)
+    orig_client = httpx.AsyncClient
+
+    def mock_client(*args, **kwargs):
+        kwargs["transport"] = transport
+        return orig_client(*args, **kwargs)
+
+    settings = get_settings().model_copy(
+        update={
+            "ai_base_url": "https://api.example.test/v1",
+            "ai_api_key": "test-key",
+            "ai_reading_model": "deepseek-flash",
+        }
+    )
+    blocks = [Passage(1, i, f"第{i}段 门廊里放着一把绿伞。" + "背景描述" * 40) for i in range(1, 90)]
+
+    async def run():
+        am.httpx.AsyncClient = mock_client
+        try:
+            return [item async for item in am.answer(settings, "他带了什么？", [], 1, blocks, {})]
+        finally:
+            am.httpx.AsyncClient = orig_client
+
+    items = asyncio.run(run())
+    assert len(items) == 1 and items[0]["text"] == "他带了绿伞。"
+
