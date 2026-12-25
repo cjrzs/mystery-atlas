@@ -344,3 +344,24 @@ def resume_waiting_analyses(settings: Settings | None = None) -> int:
             daemon=True,
         ).start()
     return len(job_ids)
+
+
+def dispatch_identity_refresh(job_id: str, token: str, execution: str) -> None:
+    from mystery_atlas_analyzer.repository import SQLAlchemyAnalysisRepository
+    from mystery_atlas_analyzer.runner import run_identity_refresh_job
+
+    try:
+        if execution == "celery":
+            from mystery_atlas_analyzer.tasks import app
+
+            app.send_task("analyzer.refresh_identities", args=[job_id, token])
+        else:
+            run_identity_refresh_job(job_id, token)
+    except Exception:
+        logger.exception("Identity refresh failed for job %s", job_id)
+        try:
+            SQLAlchemyAnalysisRepository(get_settings().database_url).finish_identity_refresh(
+                job_id, token, None, {}
+            )
+        except ValueError:
+            pass

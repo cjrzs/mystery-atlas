@@ -166,6 +166,7 @@ export function InspectorPanel({
           {selectedCharacter && analysis ? (
             <CharacterDetails
               character={selectedCharacter}
+              aliases={analysis.person_aliases?.[selectedCharacter.id] ?? []}
               edges={analysis.graph.edges}
               nodes={analysis.graph.nodes}
               chapter={chapter}
@@ -271,6 +272,7 @@ export function InspectorPanel({
 
 function CharacterDetails({
   character,
+  aliases,
   edges,
   nodes,
   chapter,
@@ -279,6 +281,7 @@ function CharacterDetails({
   onJumpChapter,
 }: {
   character: GraphNode;
+  aliases: string[];
   edges: GraphEdge[];
   nodes: GraphNode[];
   chapter: number;
@@ -320,6 +323,11 @@ function CharacterDetails({
           <h2 className="mt-1 font-display text-[20px] font-semibold tracking-tight text-ink">
             {character.name}
           </h2>
+          {aliases.length > 0 && (
+            <p className="mt-1 break-words text-xs leading-relaxed text-ink-muted">
+              其他称呼 · {aliases.join("、")}
+            </p>
+          )}
         </div>
       </div>
 

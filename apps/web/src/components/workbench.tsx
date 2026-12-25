@@ -146,6 +146,9 @@ function ReaderWorkbench({
   const [analysisState, setAnalysisState] = useState<LoadState>("loading");
   const [analysisError, setAnalysisError] = useState("");
   const [analysisRefresh, setAnalysisRefresh] = useState(0);
+  const [identityPrompt, setIdentityPrompt] = useState<string | null>(null);
+  const [identitySubmitting, setIdentitySubmitting] = useState(false);
+  const pendingIdentity = useRef<string | null>(null);
   const [retryingAnalysis, setRetryingAnalysis] = useState(false);
 
   const analysisWorkId = useRef<string | null>(null);
@@ -421,7 +424,18 @@ function ReaderWorkbench({
           `${basePath}/analysis?through_chapter=${chapter}`,
         );
         if (!active) return;
-        if (analysisWorkId.current !== payload.work_id) {
+        const wasRefreshing = !!payload.job_id && pendingIdentity.current === payload.job_id;
+        if (payload.identity_status === "running") {
+          pendingIdentity.current = payload.job_id;
+        } else if (wasRefreshing) {
+          pendingIdentity.current = null;
+          if (payload.identity_status === "completed") {
+            notify("人物身份已整理，图谱已按当前章节更新", "success");
+          } else if (payload.identity_status === "failed") {
+            notify("人物整理失败，原分析已保留", "error");
+          }
+        }
+        if (analysisWorkId.current !== payload.work_id || (wasRefreshing && payload.identity_status === "completed")) {
           analysisWorkId.current = payload.work_id;
           setVisibleKinds(
             new Set(payload.graph.edges.map((item) => item.kind)),
@@ -439,7 +453,7 @@ function ReaderWorkbench({
         setAnalysis(payload);
         setAnalysisState("ready");
         setAnalysisError("");
-        if (payload.status === "queued" || payload.status === "running") {
+        if (payload.status === "queued" || payload.status === "running" || payload.identity_status === "running") {
           timer = setTimeout(loadAnalysis, 2000);
         }
       } catch (caught) {
@@ -458,7 +472,7 @@ function ReaderWorkbench({
       active = false;
       if (timer) clearTimeout(timer);
     };
-  }, [analysisRefresh, chapter, libraryItemId, readerBook, slug]);
+  }, [analysisRefresh, chapter, libraryItemId, notify, readerBook, slug]);
 
   const readerMaxChapter = Math.max(readerBook?.chapters.length ?? 0, 1);
   const readerBlocks = readerChapter
@@ -525,7 +539,7 @@ function ReaderWorkbench({
           id: `node-${node.id}`,
           group: "person" as const,
           title: node.name,
-          subtitle: `${node.role || "人物"} · 第 ${node.first_chapter} 章首次出场`,
+          subtitle: [node.role || "人物", ...(analysis?.person_aliases?.[node.id] ?? []), `第 ${node.first_chapter} 章首次出场`].join(" · "),
           onSelect: () => {
             setMainView("graph");
             setSelection({ type: "node", id: node.id });
@@ -749,6 +763,21 @@ function ReaderWorkbench({
     },
   });
 
+  const refreshIdentities = async () => {
+    if (!identityPrompt || identityPrompt !== analysis?.job_id || identitySubmitting) return;
+    setIdentitySubmitting(true);
+    try {
+      await apiRequest(`/analysis-jobs/${identityPrompt}/refresh-identities`, { method: "POST" });
+      pendingIdentity.current = identityPrompt;
+      setIdentityPrompt(null);
+      setAnalysisRefresh((value) => value + 1);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "人物整理启动失败", "error");
+    } finally {
+      setIdentitySubmitting(false);
+    }
+  };
+
   const retryAnalysis = async () => {
     if (!analysis?.job_id || !analysis.can_manage_retry) return;
     setRetryingAnalysis(true);
@@ -932,6 +961,22 @@ function ReaderWorkbench({
 
               <div className="flex-1" />
 
+              {mainView === "graph" && analysis?.can_refresh_identities && analysis.job_id && (
+                <Button
+                  size="xs"
+                  className="shrink-0 max-sm:px-2"
+                  disabled={identitySubmitting || analysis.identity_status === "running"}
+                  title="整理人物身份"
+                  aria-label={analysis.identity_status === "running" ? "正在整理人物身份" : "整理人物身份"}
+                  onClick={() => setIdentityPrompt(analysis.job_id)}
+                >
+                  <Users size={13} className={analysis.identity_status === "running" ? "animate-pulse" : ""} />
+                  <span className="hidden sm:inline" aria-live="polite">
+                    {analysis.identity_status === "running" ? "整理中…" : "整理人物身份"}
+                  </span>
+                </Button>
+              )}
+
               {mainView === "graph" && (
                 <button
                   type="button"
@@ -986,6 +1031,11 @@ function ReaderWorkbench({
               </div>
             ) : mainView === "graph" ? (
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                {analysis?.can_refresh_identities && analysis.identity_status === "failed" && (
+                  <p role="status" className="px-3.5 pb-2 text-xs text-crimson">
+                    人物整理失败，原分析已保留。请稍后重试。
+                  </p>
+                )}
                 {/* 图谱筛选与图例条 */}
                 <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 pb-2.5 pt-0.5">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1175,6 +1225,24 @@ function ReaderWorkbench({
         })}
       </nav>
 
+      <Dialog
+        open={!!identityPrompt && identityPrompt === analysis?.job_id}
+        onClose={() => setIdentityPrompt(null)}
+        title="整理这本书的人物身份？"
+        description="复用现有章节分析，合并有依据的简称和别名，更新人物关系与线索关联。隐藏身份按阅读进度揭露。"
+      >
+        <div className="px-5 py-4">
+          <p className="text-[13px] leading-relaxed text-ink-muted">
+            有疑问的称呼会连同相关描述和引文交给已配置的 AI 复核，可能产生少量费用。无需重新分析整本书，整理期间可以继续阅读。
+          </p>
+          <div className="mt-5 flex justify-end gap-2">
+            <Button size="sm" onClick={() => setIdentityPrompt(null)}>取消</Button>
+            <Button size="sm" variant="primary" disabled={identitySubmitting} onClick={refreshIdentities}>
+              {identitySubmitting ? "正在提交…" : "开始整理"}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
       {/* 防剧透二次确认弹窗 */}
       <Dialog
         open={Boolean(spoilerPrompt)}

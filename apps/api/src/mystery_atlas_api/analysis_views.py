@@ -5,6 +5,7 @@ from mystery_atlas_analyzer.clues import (
     is_raw_citation_evidence,
     project_clue_for_chapter,
 )
+from mystery_atlas_analyzer.identities import key as name_key
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -13,6 +14,7 @@ from .analysis_retry import (
     can_manage_analysis,
     can_restart_from_beginning,
     can_retry_from_checkpoint,
+    identity_status,
 )
 from .knowledge import completed_job
 from .models import (
@@ -49,7 +51,9 @@ def select_work_clues(evidence_rows: list[Evidence]) -> list[Evidence]:
             title=item.title,
             summary=item.summary,
             source_type=item.source_type,
-            excerpt=str(item.citation.get("excerpt", "")) if isinstance(item.citation, dict) else "",
+            excerpt=str(item.citation.get("excerpt", ""))
+            if isinstance(item.citation, dict)
+            else "",
             lifecycle=item.lifecycle,
         )
     ]
@@ -64,8 +68,36 @@ def graph_for_work(
     work: Work,
     through_chapter: int,
     session: Session,
+    *,
+    snapshot: ChapterSnapshot | None = None,
 ) -> GraphSnapshot:
-    """Keep the original workbench contract and the persisted person and relation IDs."""
+    """Read chapter-local identities. Legacy reports still use the original person tables."""
+    snapshot = snapshot or session.scalar(
+        select(ChapterSnapshot)
+        .where(ChapterSnapshot.work_id == work.id, ChapterSnapshot.chapter <= through_chapter)
+        .order_by(ChapterSnapshot.chapter.desc())
+        .limit(1)
+    )
+    payload = snapshot.graph_payload if snapshot else {}
+    if isinstance(payload, dict) and payload.get("identity_version") == 1:
+        return GraphSnapshot(
+            work_slug=work.slug,
+            through_chapter=through_chapter,
+            nodes=payload["nodes"],
+            edges=payload["edges"],
+        )
+    if not snapshot and session.scalar(
+        select(ChapterSnapshot.id)
+        .where(
+            ChapterSnapshot.work_id == work.id,
+            ChapterSnapshot.chapter > through_chapter,
+            ChapterSnapshot.graph_payload["identity_version"].as_integer() == 1,
+        )
+        .limit(1)
+    ):
+        return GraphSnapshot(
+            work_slug=work.slug, through_chapter=through_chapter, nodes=[], edges=[]
+        )
     people = list(
         session.scalars(
             select(Person)
@@ -196,7 +228,13 @@ def workbench_analysis(
         for item in select_work_clues(all_work_evidence)
         if item.first_chapter <= through_chapter
     ]
-    graph = graph_for_work(work, through_chapter, session)
+    graph = graph_for_work(work, through_chapter, session, snapshot=latest_snapshot)
+    payload = latest_snapshot.graph_payload if latest_snapshot else {}
+    names = (
+        payload.get("names")
+        if isinstance(payload, dict) and payload.get("identity_version") == 1
+        else None
+    )
     visible_people = {node.name for node in graph.nodes}
     max_snapshot_chapter = (
         session.scalar(
@@ -212,7 +250,9 @@ def workbench_analysis(
         else completed_job(session, work.id)
     )
     completed_chapters = (
-        (completed.result_summary or {}).get("chapters") if completed and isinstance(completed.result_summary, dict) else None
+        (completed.result_summary or {}).get("chapters")
+        if completed and isinstance(completed.result_summary, dict)
+        else None
     )
     max_report_chapter = (
         max(
@@ -238,6 +278,17 @@ def workbench_analysis(
             continue
         if is_clue_lifecycle(item.lifecycle):
             lifecycle = item.lifecycle
+            if names is not None:
+                lifecycle = {
+                    **lifecycle,
+                    "related_people": list(
+                        dict.fromkeys(
+                            names[name_key(name)]
+                            for name in lifecycle.get("related_people") or []
+                            if isinstance(name, str) and name_key(name) in names
+                        )
+                    ),
+                }
             projected = project_clue_for_chapter(
                 {
                     "first_chapter": item.first_chapter,
@@ -316,6 +367,15 @@ def workbench_analysis(
             )
             if k in metrics
         },
+        person_aliases=payload.get("aliases", {}) if names is not None else {},
+        identity_status=identity_status(job) if job and permitted else "",
+        can_refresh_identities=bool(
+            permitted
+            and job
+            and job.status == "completed"
+            and job.track == "full"
+            and completed_chapters
+        ),
         can_reanalyze=bool(permitted and job and job.status == "completed"),
         work_id=work.id,
         work_slug=work.slug,

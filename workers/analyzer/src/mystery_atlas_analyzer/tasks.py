@@ -46,3 +46,10 @@ def refresh_clues(
     """Low-cost clue reprocessing reusing an existing completed analysis job."""
     _ = task
     return run_clue_refresh_job(job_id)
+
+
+@app.task(name="analyzer.refresh_identities")
+def refresh_identities(job_id: str, token: str) -> dict[str, Any]:
+    from .runner import run_identity_refresh_job
+
+    return run_identity_refresh_job(job_id, token)

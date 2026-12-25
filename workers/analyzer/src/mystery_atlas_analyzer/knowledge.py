@@ -10,7 +10,9 @@ from .clues import (
     normalize_comparable_text,
     project_clue_for_chapter,
 )
-from .contracts import BookAnalysis, CLUE_CATEGORY_LABELS
+from .contracts import CLUE_CATEGORY_LABELS, BookAnalysis
+from .identities import key as name_key
+from .identities import project
 
 
 class GraphQuote(BaseModel):
@@ -114,7 +116,7 @@ def knowledge_graph(slug: str, horizon: int, report: BookAnalysis) -> KnowledgeG
     nodes: dict[str, KnowledgeNode] = {}
     edges: dict[str, KnowledgeEdge] = {}
     names: dict[str, str] = {}
-    aliases: dict[str, set[str]] = defaultdict(set)
+    cast = project(report.chapters, horizon, report.identity_links)
     event_nodes_by_quote: dict[str, set[str]] = defaultdict(set)
     event_node_ids: list[str] = []
     clue_nodes: list[tuple[str, Any, dict[str, Any], list[GraphQuote]]] = []
@@ -153,35 +155,24 @@ def knowledge_graph(slug: str, horizon: int, report: BookAnalysis) -> KnowledgeG
         )
 
     def person_id(name):
-        key = name.strip().casefold()
-        matches = aliases.get(key, set())
-        return names.get(key) or (next(iter(matches)) if len(matches) == 1 else None)
+        return names.get(name_key(name))
 
-    for ch in visible:
-        for person in ch.people:
-            name = person.name.strip().casefold()
-            if (
-                not name
-                or person.first_chapter > horizon
-                or any(c.chapter > horizon for c in person.citations)
-            ):
-                continue
-            key = names.setdefault(name, uid("person", name))
-            refs = quotes(person.citations, ch.chapter_number)
-            prev = nodes.get(key)
-            for alias in person.aliases:
-                aliases[alias.strip().casefold()].add(key)
-            nodes[key] = KnowledgeNode(
-                id=key,
-                name=person.name,
-                role=person.role,
-                group="person",
-                first_chapter=prev.first_chapter if prev else ch.chapter_number,
-                description=person.description,
-                quotes=[*(prev.quotes if prev else []), *refs][-6:],
-                aliases=list(dict.fromkeys([*(prev.aliases if prev else []), *person.aliases])),
-                status="confirmed" if refs else "inferred",
-            )
+    for canonical, person in cast.people.items():
+        node_id = uid("person", canonical)
+        refs = quotes(person.citations, horizon)
+        nodes[node_id] = KnowledgeNode(
+            id=node_id,
+            name=person.name,
+            role=person.role,
+            group="person",
+            first_chapter=person.first_chapter,
+            description=person.description,
+            quotes=refs[-6:],
+            aliases=person.aliases,
+            status="confirmed" if refs else "inferred",
+        )
+    for alias, canonical in cast.names.items():
+        names[alias] = uid("person", name_key(canonical))
 
     def add(
         key,
@@ -225,9 +216,15 @@ def knowledge_graph(slug: str, horizon: int, report: BookAnalysis) -> KnowledgeG
         )
         for name in people:
             source = person_id(name)
-            if not source and allow_create_people and full and name.strip():
-                source = uid("person", name.strip().casefold())
-                names[name.strip().casefold()] = source
+            if (
+                not source
+                and allow_create_people
+                and full
+                and name.strip()
+                and name_key(name) not in cast.blocked
+            ):
+                source = uid("person", name_key(name))
+                names[name_key(name)] = source
                 nodes[source] = KnowledgeNode(
                     id=source,
                     name=name,
@@ -256,25 +253,29 @@ def knowledge_graph(slug: str, horizon: int, report: BookAnalysis) -> KnowledgeG
             )
         return quote_id
 
+    for rel in cast.relations:
+        refs = quotes(rel.citations, rel.first_chapter)
+        link(
+            person_id(rel.source),
+            person_id(rel.target),
+            rel.label,
+            rel.kind,
+            rel.status if refs else "inferred",
+            rel.first_chapter,
+            refs,
+        )
+
     for ch in visible:
         n = ch.chapter_number
-        for rel in ch.relations:
-            refs = quotes(rel.citations, n)
-            if rel.first_chapter > horizon or any(c.chapter > horizon for c in rel.citations):
-                continue
-            link(
-                person_id(rel.source),
-                person_id(rel.target),
-                rel.label,
-                rel.kind,
-                rel.status if refs else "inferred",
-                n,
-                refs,
-            )
         # Only use observations from chapters already visible. Link literal mentions.
         for item in ch.evidence:
             refs = quotes([item.citation], n)
-            mentioned = [p.name for p in ch.people if p.name and p.name in item.citation.excerpt]
+            mentioned = [
+                name
+                for p in ch.people
+                for name in (p.name, *p.aliases)
+                if name and name in item.citation.excerpt and person_id(name) == person_id(p.name)
+            ]
             add(
                 uid("excerpt", n, item.citation.excerpt),
                 "evidence",
@@ -291,7 +292,12 @@ def knowledge_graph(slug: str, horizon: int, report: BookAnalysis) -> KnowledgeG
             if event.chapter > n or len(refs) != len(event.citations):
                 continue
             mentioned = [
-                p.name for p in ch.people if p.name and any(p.name in r.excerpt for r in refs)
+                name
+                for p in ch.people
+                for name in (p.name, *p.aliases)
+                if name
+                and person_id(name) == person_id(p.name)
+                and any(name in r.excerpt for r in refs)
             ]
             event_id = uid("event", n, event.summary)
             add(

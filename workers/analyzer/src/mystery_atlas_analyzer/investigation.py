@@ -207,6 +207,7 @@ def investigate(
     reviewed,
     *,
     facts=None,
+    names=None,
     on_progress=None,
 ):
     """Reread (unless ``facts`` were produced earlier), then audit and recheck the case file."""
@@ -224,6 +225,7 @@ def investigate(
             checkpoint,
             save,
             verify,
+            names=names,
             on_step=lambda done, total: report(92, f"原文独立重读：已完成 {done}/{total} 步"),
         )
     total_chars = sum(len(c.text) for c in book.chapters)

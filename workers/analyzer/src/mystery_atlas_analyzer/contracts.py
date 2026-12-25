@@ -553,7 +553,16 @@ class ReviewResult(BaseModel):
     decisions: list[ReviewDecision]
 
 
+class IdentityLink(BaseModel):
+    left: str
+    right: str
+    reveal: int = Field(ge=1)
+    kind: Literal["short", "identity", "context"]
+    evidence: list[SourceCitation] = Field(min_length=1)
+
+
 class AnalysisCheckpoint(BaseModel):
+    identity_links: list[IdentityLink] | None = None
     case_recheck: ReviewResult | None = None
     engine_key: str = ""
     elapsed_ms: int = 0
@@ -593,6 +602,7 @@ class EvidenceAudit(BaseModel):
 
 
 class BookAnalysis(BaseModel):
+    identity_links: list[IdentityLink] = Field(default_factory=list)
     model_config = ConfigDict(extra="forbid")
 
     schema_version: str = "1.0"

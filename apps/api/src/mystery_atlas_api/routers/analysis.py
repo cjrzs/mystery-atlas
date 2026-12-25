@@ -1,3 +1,5 @@
+from typing import Annotated
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -269,3 +271,62 @@ def refresh_completed_clues(
         work_id=work.id,
         status=refresh_status,
     )
+
+
+@router.post("/{job_id}/refresh-identities", status_code=202)
+def refresh_completed_identities(
+    job_id: str,
+    background_tasks: BackgroundTasks,
+    user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_session)],
+) -> dict[str, str]:
+    from time import time
+    from uuid import uuid4
+
+    from ..analysis_dispatch import dispatch_identity_refresh
+    from ..analysis_retry import identity_status
+
+    job = session.get(AnalysisJob, job_id)
+    if job is None:
+        raise HTTPException(404, "分析任务不存在")
+    work = session.get(Work, job.work_id)
+    edition = session.get(Edition, job.edition_id)
+    if work is None or edition is None or edition.work_id != work.id:
+        raise HTTPException(404, "作品或版本不存在")
+    if not can_manage_analysis(user, work, edition):
+        raise HTTPException(403, "无权整理人物身份")
+    session.execute(update(Work).where(Work.id == work.id).values(updated_at=Work.updated_at))
+    session.refresh(job, with_for_update=True)
+    latest = session.scalar(
+        select(AnalysisJob.id)
+        .where(AnalysisJob.work_id == work.id)
+        .order_by(AnalysisJob.created_at.desc(), AnalysisJob.id.desc())
+        .limit(1)
+    )
+    if latest != job.id or job.track != "full" or job.status != "completed":
+        raise HTTPException(409, "仅支持整理最新已完成的整书分析")
+    if identity_status(job) == "running":
+        raise HTTPException(409, "正在整理人物身份，请稍后查看")
+    raw = job.result_summary
+    if (
+        not isinstance(raw, dict)
+        or raw.get("work_id") != work.id
+        or raw.get("edition_id") != job.edition_id
+        or not isinstance(raw.get("chapters"), list)
+        or not any(isinstance(ch, dict) and ch.get("people") for ch in raw["chapters"])
+    ):
+        raise HTTPException(422, "缺少可复用的章节人物记录，原分析已保留")
+    token = str(uuid4())
+    job.result_summary = {
+        **raw,
+        "identity_refresh": {
+            "status": "running",
+            "token": token,
+            "started": time(),
+        },
+    }
+    session.commit()
+    background_tasks.add_task(
+        dispatch_identity_refresh, job_id, token, get_settings().analysis_execution
+    )
+    return {"job_id": job_id, "status": "running"}

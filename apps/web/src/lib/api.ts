@@ -187,6 +187,9 @@ export type GraphEdge = {
 };
 
 export type WorkbenchAnalysis = {
+  can_refresh_identities?: boolean;
+  identity_status?: "" | "running" | "completed" | "failed";
+  person_aliases?: Record<string, string[]>;
   work_id: string;
   work_slug: string;
   job_id: string | null;

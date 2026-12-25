@@ -23,10 +23,11 @@ from .contracts import (
     EvidenceFinding,
     PersonFinding,
     ReconciliationResult,
-    RelationFinding,
     SourceChapter,
     SourceCitation,
 )
+from .identities import key as name_key
+from .identities import project
 from .knowledge import knowledge_graph
 
 
@@ -350,35 +351,6 @@ class SQLAlchemyAnalysisRepository:
         return removed
 
     @staticmethod
-    def _aggregate_people(report: BookAnalysis) -> dict[str, PersonFinding]:
-        result: dict[str, PersonFinding] = {}
-        for chapter in report.chapters:
-            for person in chapter.people:
-                key = person.name.strip().casefold()
-                current = result.get(key)
-                if current is None or person.first_chapter < current.first_chapter:
-                    result[key] = person
-        return result
-
-    @staticmethod
-    def _aggregate_relations(report: BookAnalysis) -> dict[str, RelationFinding]:
-        result: dict[str, RelationFinding] = {}
-        for chapter in report.chapters:
-            for relation in chapter.relations:
-                key = "|".join(
-                    [
-                        relation.source.strip().casefold(),
-                        relation.target.strip().casefold(),
-                        relation.kind.strip().casefold(),
-                        relation.label.strip().casefold(),
-                    ]
-                )
-                current = result.get(key)
-                if current is None or relation.first_chapter < current.first_chapter:
-                    result[key] = relation
-        return result
-
-    @staticmethod
     def _aggregate_claims(report: BookAnalysis) -> dict[str, ClaimFinding]:
         def key(statement: str) -> str:
             return " ".join(statement.casefold().split())
@@ -403,15 +375,163 @@ class SQLAlchemyAnalysisRepository:
                     result[name] = claim
         return result
 
+    def _write_cast(
+        self,
+        connection: Any,
+        report: BookAnalysis,
+        evidence_by_excerpt: dict[tuple[int, str], str],
+        counts: dict[str, int],
+    ) -> None:
+        people = self.table("people")
+        aliases = self.table("person_aliases")
+        relations = self.table("person_relations")
+        cast = project(
+            report.chapters, max(c.chapter_number for c in report.chapters), report.identity_links
+        )
+        alias_evidence = {}
+        for link in report.identity_links:
+            for q in sorted(link.evidence, key=lambda c: c.chapter, reverse=True):
+                eid = evidence_by_excerpt.get((q.chapter, _normal_text(q.excerpt)))
+                if eid:
+                    for alias in (link.left, link.right):
+                        alias_evidence.setdefault(name_key(alias), eid)
+                    break
+        for chapter in report.chapters:
+            for p in chapter.people:
+                for alias in p.aliases:
+                    for q in p.citations:
+                        eid = evidence_by_excerpt.get((q.chapter, _normal_text(q.excerpt)))
+                        if q.verified and eid and name_key(alias) in name_key(q.excerpt):
+                            alias_evidence.setdefault(name_key(alias), eid)
+                            break
+        person_ids: dict[str, str] = {}
+        for person in cast.people.values():
+            person_id = _stable_id(
+                "person",
+                report.work_id,
+                person.name,
+            )
+            person_ids[person.name.strip().casefold()] = person_id
+            inserted = self._insert_once(
+                connection,
+                people,
+                {
+                    "id": person_id,
+                    "work_id": report.work_id,
+                    "canonical_name": person.name[:200],
+                    "role": person.role[:200],
+                    "description": person.description,
+                    "first_chapter": person.first_chapter,
+                    "identity_status": "confirmed"
+                    if any(item.verified for item in person.citations)
+                    else "inferred",
+                },
+            )
+            counts["people" if inserted else "preserved_existing"] += 1
+            for alias in person.aliases:
+                alias_id = _stable_id("person-alias", person_id, alias)
+                alias_inserted = self._insert_once(
+                    connection,
+                    aliases,
+                    {
+                        "id": alias_id,
+                        "person_id": person_id,
+                        "name": alias[:200],
+                        "first_chapter": cast.first[name_key(alias)],
+                        "merge_reveal_chapter": cast.reveal[name_key(alias)],
+                        "evidence_id": alias_evidence.get(name_key(alias)),
+                    },
+                )
+                counts["aliases" if alias_inserted else "preserved_existing"] += 1
+
+        for relation in cast.relations:
+            source_id = person_ids.get(relation.source.strip().casefold())
+            target_id = person_ids.get(relation.target.strip().casefold())
+            if not source_id or not target_id or source_id == target_id:
+                continue
+            relation_id = _stable_id(
+                "relation",
+                report.work_id,
+                relation.source,
+                relation.target,
+                relation.kind,
+                relation.label,
+            )
+            relation_evidence_id = next(
+                (
+                    evidence_id
+                    for citation in relation.citations
+                    if citation.verified
+                    for evidence_id in [
+                        evidence_by_excerpt.get((citation.chapter, _normal_text(citation.excerpt)))
+                    ]
+                    if evidence_id
+                ),
+                None,
+            )
+            inserted = self._insert_once(
+                connection,
+                relations,
+                {
+                    "id": relation_id,
+                    "work_id": report.work_id,
+                    "source_person_id": source_id,
+                    "target_person_id": target_id,
+                    "label": relation.label[:120],
+                    "kind": relation.kind[:40],
+                    "status": relation.status,
+                    "first_chapter": relation.first_chapter,
+                    "resolved_chapter": None,
+                    "evidence_id": relation_evidence_id,
+                },
+            )
+            counts["relations" if inserted else "preserved_existing"] += 1
+
+    @staticmethod
+    def _snapshot_cast(report: BookAnalysis, chapter: int) -> dict[str, Any]:
+        cast = project(report.chapters, chapter, report.identity_links)
+
+        def pid(name):
+            return _stable_id("person", report.work_id, name)
+
+        return {
+            "identity_version": 1,
+            "nodes": [
+                {
+                    "id": pid(p.name),
+                    "name": p.name,
+                    "role": p.role,
+                    "description": p.description,
+                    "first_chapter": p.first_chapter,
+                    "group": "confirmed" if p.citations else "inferred",
+                }
+                for p in sorted(cast.people.values(), key=lambda p: (p.first_chapter, p.name))
+            ],
+            "names": cast.names,
+            "aliases": {pid(p.name): p.aliases for p in cast.people.values() if p.aliases},
+            "edges": [
+                {
+                    "id": _stable_id(
+                        "relation", report.work_id, r.source, r.target, r.kind, r.label
+                    ),
+                    "source": pid(r.source),
+                    "target": pid(r.target),
+                    "kind": r.kind,
+                    "label": r.label,
+                    "first_chapter": r.first_chapter,
+                    "status": r.status if r.status != "uncertain" else "inferred",
+                    "evidence": next((q.excerpt for q in r.citations if q.verified), ""),
+                }
+                for r in cast.relations
+            ],
+        }
+
     def persist_report(self, job_id: str, report: BookAnalysis) -> dict[str, int]:
         jobs = self.table("analysis_jobs")
         works = self.table("works")
         chapters_table = self.table("chapters")
         snapshots = self.table("chapter_snapshots")
         cases = self.table("cases")
-        people = self.table("people")
-        aliases = self.table("person_aliases")
-        relations = self.table("person_relations")
         evidence_table = self.table("evidence")
         claims_table = self.table("claims")
         claim_evidence = self.table("claim_evidence")
@@ -459,48 +579,6 @@ class SQLAlchemyAnalysisRepository:
                     .values(title=chapter.chapter_title[:300])
                 )
 
-            person_ids: dict[str, str] = {}
-            for person in self._aggregate_people(report).values():
-                person_id = _stable_id(
-                    "person",
-                    report.work_id,
-                    person.name,
-                )
-                person_ids[person.name.strip().casefold()] = person_id
-                inserted = self._insert_once(
-                    connection,
-                    people,
-                    {
-                        "id": person_id,
-                        "work_id": report.work_id,
-                        "canonical_name": person.name[:200],
-                        "role": person.role[:200],
-                        "description": person.description,
-                        "first_chapter": person.first_chapter,
-                        "identity_status": "confirmed"
-                        if any(item.verified for item in person.citations)
-                        else "inferred",
-                    },
-                )
-                counts["people" if inserted else "preserved_existing"] += 1
-                for alias in person.aliases:
-                    alias_id = _stable_id("person-alias", person_id, alias)
-                    alias_inserted = self._insert_once(
-                        connection,
-                        aliases,
-                        {
-                            "id": alias_id,
-                            "person_id": person_id,
-                            "name": alias[:200],
-                            "first_chapter": person.first_chapter,
-                            "merge_reveal_chapter": None,
-                            "evidence_id": None,
-                        },
-                    )
-                    counts[
-                        "aliases" if alias_inserted else "preserved_existing"
-                    ] += 1
-
             evidence_by_excerpt: dict[tuple[int, str], str] = {}
             has_distilled_clues = bool(report.clues)
             for item in report.evidence_index:
@@ -544,50 +622,7 @@ class SQLAlchemyAnalysisRepository:
                 )
                 counts["evidence" if inserted else "preserved_existing"] += 1
 
-            for relation in self._aggregate_relations(report).values():
-                source_id = person_ids.get(relation.source.strip().casefold())
-                target_id = person_ids.get(relation.target.strip().casefold())
-                if not source_id or not target_id:
-                    continue
-                relation_id = _stable_id(
-                    "relation",
-                    report.work_id,
-                    relation.source,
-                    relation.target,
-                    relation.kind,
-                    relation.label,
-                )
-                relation_evidence_id = next(
-                    (
-                        evidence_id
-                        for citation in relation.citations
-                        if citation.verified
-                        for evidence_id in [
-                            evidence_by_excerpt.get(
-                                (citation.chapter, _normal_text(citation.excerpt))
-                            )
-                        ]
-                        if evidence_id
-                    ),
-                    None,
-                )
-                inserted = self._insert_once(
-                    connection,
-                    relations,
-                    {
-                        "id": relation_id,
-                        "work_id": report.work_id,
-                        "source_person_id": source_id,
-                        "target_person_id": target_id,
-                        "label": relation.label[:120],
-                        "kind": relation.kind[:40],
-                        "status": relation.status,
-                        "first_chapter": relation.first_chapter,
-                        "resolved_chapter": None,
-                        "evidence_id": relation_evidence_id,
-                    },
-                )
-                counts["relations" if inserted else "preserved_existing"] += 1
+            self._write_cast(connection, report, evidence_by_excerpt, counts)
 
             for claim in self._aggregate_claims(report).values():
                 claim_id = _stable_id(
@@ -674,16 +709,8 @@ class SQLAlchemyAnalysisRepository:
                 inserted = self._insert_once(connection, evidence_table, row_values)
                 counts["clues" if inserted else "preserved_existing"] += 1
 
-            cumulative_people: list[dict[str, Any]] = []
-            cumulative_relations: list[dict[str, Any]] = []
             cumulative_timeline: list[dict[str, Any]] = []
-            for chapter in report.chapters:
-                cumulative_people.extend(
-                    person.model_dump(mode="json") for person in chapter.people
-                )
-                cumulative_relations.extend(
-                    relation.model_dump(mode="json") for relation in chapter.relations
-                )
+            for chapter in sorted(report.chapters, key=lambda c:c.chapter_number):
                 cumulative_timeline.extend(
                     event.model_dump(mode="json") for event in chapter.events
                 )
@@ -699,10 +726,7 @@ class SQLAlchemyAnalysisRepository:
                         "id": snapshot_id,
                         "work_id": report.work_id,
                         "chapter": chapter.chapter_number,
-                        "graph_payload": {
-                            "people": cumulative_people,
-                            "relations": cumulative_relations,
-                        },
+                        "graph_payload": self._snapshot_cast(report, chapter.chapter_number),
                         "timeline_payload": cumulative_timeline,
                         "summary": chapter.summary,
                     },
@@ -973,6 +997,7 @@ class SQLAlchemyAnalysisRepository:
             "knowledge_edges": 0,
         }
         with self.engine.begin() as connection:
+            connection.execute(update(works).where(works.c.id == report.work_id).values(updated_at=works.c.updated_at))
             job = connection.execute(
                 select(jobs).where(jobs.c.id == job_id)
             ).mappings().one_or_none()
@@ -1038,10 +1063,12 @@ class SQLAlchemyAnalysisRepository:
                 if self._insert_once(connection, evidence_table, row_values):
                     counts["inserted_clues"] += 1
 
+            current_raw = _json_value(job["result_summary"])
+            if isinstance(current_raw,dict) and current_raw.get("chapters"):
+                report = BookAnalysis.model_validate({k:v for k,v in current_raw.items() if k in BookAnalysis.model_fields})
             updated_report = report.model_copy(
                 update={"schema_version": schema_version, "clues": clues}
             )
-            current_raw = _json_value(job["result_summary"])
             result_payload = (
                 dict(current_raw)
                 if isinstance(current_raw, dict)
@@ -1068,4 +1095,129 @@ class SQLAlchemyAnalysisRepository:
                 .where(jobs.c.id == job_id)
                 .values(result_summary=result_payload)
             )
+        return counts
+
+    def finish_identity_refresh(
+        self,
+        job_id: str,
+        token: str,
+        report: BookAnalysis | None,
+        meta: dict,
+    ) -> dict[str, int]:
+        """Publish all projections together. A late worker cannot replace a newer edition."""
+        jobs, works = self.table("analysis_jobs"), self.table("works")
+        snapshots, people = self.table("chapter_snapshots"), self.table("people")
+        aliases, relations = self.table("person_aliases"), self.table("person_relations")
+        evidence = self.table("evidence")
+        counts = {"people": 0, "aliases": 0, "relations": 0, "preserved_existing": 0}
+        with self.engine.begin() as conn:
+            work_id = conn.scalar(select(jobs.c.work_id).where(jobs.c.id == job_id))
+            conn.execute(
+                update(works).where(works.c.id == work_id).values(updated_at=works.c.updated_at)
+            )
+            job = (
+                conn.execute(select(jobs).where(jobs.c.id == job_id).with_for_update())
+                .mappings()
+                .one()
+            )
+            raw = dict(_json_value(job["result_summary"]))
+            state = raw.get("identity_refresh", {})
+            if state.get("token") != token or state.get("status") != "running":
+                raise ValueError("人物整理任务已过期")
+            if report is not None:
+                latest = conn.scalar(
+                    select(jobs.c.id)
+                    .where(jobs.c.work_id == work_id)
+                    .order_by(jobs.c.created_at.desc(), jobs.c.id.desc())
+                    .limit(1)
+                )
+                if (
+                    latest != job_id
+                    or job["status"] != "completed"
+                    or job["track"] != "full"
+                    or report.work_id != work_id
+                    or job["edition_id"] != report.edition_id
+                ):
+                    raise ValueError("作品版本或任务已变更")
+                current = BookAnalysis.model_validate(
+                    {k: v for k, v in raw.items() if k in BookAnalysis.model_fields}
+                )
+                if (
+                    current.chapters != report.chapters
+                    or current.investigation != report.investigation
+                ):
+                    raise ValueError("人物依据已变化")
+                current.identity_links = report.identity_links
+                numbers = {ch.chapter_number for ch in current.chapters}
+                existing = set(
+                    conn.scalars(select(snapshots.c.chapter).where(snapshots.c.work_id == work_id))
+                )
+                if not numbers or len(numbers) != len(current.chapters) or existing - numbers:
+                    raise ValueError("章节快照和分析报告不匹配")
+                if not any(ch.people for ch in current.chapters):
+                    raise ValueError("报告没有可整理的人物记录")
+                by_excerpt = {}
+                for row in conn.execute(
+                    select(evidence).where(evidence.c.work_id == work_id)
+                ).mappings():
+                    q = _json_value(row["citation"])
+                    if (
+                        isinstance(q, dict)
+                        and q.get("verified")
+                        and not is_clue_lifecycle(row["lifecycle"])
+                    ):
+                        by_excerpt[(q["chapter"], _normal_text(q["excerpt"]))] = row["id"]
+                conn.execute(delete(relations).where(relations.c.work_id == work_id))
+                conn.execute(
+                    delete(aliases).where(
+                        aliases.c.person_id.in_(
+                            select(people.c.id).where(people.c.work_id == work_id)
+                        )
+                    )
+                )
+                conn.execute(delete(people).where(people.c.work_id == work_id))
+                self._write_cast(conn, current, by_excerpt, counts)
+                if not counts["people"] or counts["preserved_existing"]:
+                    raise ValueError("人物写入结果异常")
+                timeline = []
+                for ch in sorted(current.chapters, key=lambda ch: ch.chapter_number):
+                    number = ch.chapter_number
+                    timeline.extend(e.model_dump(mode="json") for e in ch.events)
+                    payload = self._snapshot_cast(current, number)
+                    if number in existing:
+                        conn.execute(
+                            update(snapshots)
+                            .where(snapshots.c.work_id == work_id, snapshots.c.chapter == number)
+                            .values(graph_payload=payload)
+                        )
+                    else:
+                        self._insert_once(
+                            conn,
+                            snapshots,
+                            {
+                                "id": _stable_id("chapter-snapshot", work_id, number),
+                                "work_id": work_id,
+                                "chapter": number,
+                                "graph_payload": payload,
+                                "timeline_payload": timeline,
+                                "summary": ch.summary,
+                            },
+                        )
+                slug = conn.scalar(select(works.c.slug).where(works.c.id == work_id))
+                raw["knowledge_graph"] = knowledge_graph(slug, max(numbers), current).model_dump(
+                    mode="json"
+                )
+                raw["identity_links"] = [
+                    link.model_dump(mode="json") for link in report.identity_links
+                ]
+                raw["persistence"] = {
+                    **(raw.get("persistence") or {}),
+                    **{k: counts[k] for k in ("people", "aliases", "relations")},
+                }
+            raw["identity_refresh"] = {
+                **meta,
+                "status": "completed" if report else "failed",
+                "finished_at": datetime.now(UTC).isoformat(),
+            }
+            conn.execute(update(jobs).where(jobs.c.id == job_id).values(result_summary=raw))
         return counts

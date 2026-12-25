@@ -218,3 +218,51 @@ def run_clue_refresh_job(
         "refresh": refresh_meta,
         "persistence": counts,
     }
+
+
+def run_identity_refresh_job(
+    job_id: str,
+    token: str,
+    *,
+    settings: AnalyzerSettings | None = None,
+    adapter: ModelAdapter | None = None,
+    repository: SQLAlchemyAnalysisRepository | None = None,
+) -> dict[str, int]:
+    """Review only ambiguous names, leaving the original completed analysis available."""
+    from .identities import VERSION, candidates, review_identities
+
+    config = settings or AnalyzerSettings.from_env()
+    repo = repository or SQLAlchemyAnalysisRepository(config.database_url)
+    try:
+        raw, report = repo.load_completed_report(job_id)
+        state = raw.get("identity_refresh", {})
+        if state.get("token") != token or state.get("status") != "running":
+            raise ValueError("人物整理任务已失效")
+        if not raw.get("chapters") or not report.chapters:
+            raise ValueError("缺少原始章节分析")
+        model = config.truth_model or config.reading_model
+        pending = candidates(report.chapters) + candidates(report.chapters, report.investigation)
+        if pending:
+            if adapter is None:
+                if not config.is_model_configured:
+                    raise ModelConfigurationError("缺少人物复核模型")
+                adapter = OpenAICompatibleAdapter(
+                    base_url=config.ai_base_url,
+                    api_key=config.ai_api_key,
+                    job_id=job_id,
+                    work_id=report.work_id,
+                    edition_id=report.edition_id,
+                    timeout_seconds=config.timeout_seconds,
+                    content_idle_timeout_seconds=config.content_idle_timeout_seconds,
+                )
+            report.identity_links = review_identities(pending, adapter, model)
+        else:
+            report.identity_links = []
+        meta = {"version": VERSION, "model": model, "calls": list(getattr(adapter, "records", []))}
+        return repo.finish_identity_refresh(job_id, token, report, meta)
+    except Exception:
+        try:
+            repo.finish_identity_refresh(job_id, token, None, {})
+        except ValueError:
+            pass  # A newer task owns the slot.
+        raise

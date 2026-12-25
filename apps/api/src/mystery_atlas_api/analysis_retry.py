@@ -121,3 +121,16 @@ def analysis_retry_hint(
     if not can_retry_from_checkpoint(job):
         return "该任务没有可用的阶段检查点，无法在不重跑前置阶段的情况下恢复。"
     return ""
+
+
+def identity_status(job: AnalysisJob) -> str:
+    from time import time
+
+    raw = job.result_summary if isinstance(job.result_summary, dict) else {}
+    state = raw.get("identity_refresh")
+    if not isinstance(state, dict):
+        return ""
+    if state.get("status") == "running":
+        started = state.get("started")
+        return "running" if isinstance(started, (int, float)) and 0 <= time() - started < 3600 else "failed"
+    return state["status"] if state.get("status") in ("completed", "failed") else ""

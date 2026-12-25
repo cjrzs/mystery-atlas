@@ -326,6 +326,9 @@ class WorkbenchEvidence(BaseModel):
 class WorkbenchAnalysisResponse(BaseModel):
     engine: dict = Field(default_factory=dict)
     can_reanalyze: bool = False
+    person_aliases: dict[str,list[str]] = Field(default_factory=dict)
+    can_refresh_identities: bool = False
+    identity_status: str = ""
     work_id: str
     work_slug: str
     job_id: str | None = None
