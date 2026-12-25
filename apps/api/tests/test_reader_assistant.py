@@ -1232,17 +1232,16 @@ def test_truth_rejected_edit_regenerates_from_sources_without_unapproved_text(ap
                 assert data["draft"][0]["text"] == "小芸拿伞时，外面正下雨。"
                 yield "YES"
         elif prompt == assistant_model.RECHECK:
-            yield "NO 时间不合"
+            yield "NO"
         else:
             assert prompt == assistant_model.SUPPLEMENT
-            assert data["review_note"] == "时间不合" and not data["facts"]
+            assert "review_note" not in data
             assert "草稿" not in str(data) and "错误的顺序" not in str(data)
             yield '[{"text":"小芸拿伞时，外面正下雨。","refs":[1,2]}]'
 
     monkeypatch.setattr(assistant_model, "generate", model)
     rows = events(api, **truth_access(api), question="全书复盘")
     assert len(calls) == 6 and rows[1]["text"] == "小芸拿伞时，外面正下雨。"
-    assert "时间不合" not in str(rows)
     assert "错误的顺序" not in str(rows)
 
 
