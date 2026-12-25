@@ -1117,7 +1117,7 @@ def test_replay_calculates_membership_and_keeps_event_order_separate():
     notes = assistant_model.checked_facts(
         json.dumps(
             [
-                {"text": "总数包含替补，原队员未上场", "refs": [1, 1], "total": 7, "exclude": 1},
+                {"text": "总数包含替补，原队员未上场", "refs": [1, 1], "scope": "actors", "total": 7, "exclude": 1},
                 {"text": "先留信再离开", "refs": [2]},
             ]
         ),
@@ -1128,7 +1128,7 @@ def test_replay_calculates_membership_and_keeps_event_order_separate():
         {"text": "先留信再离开", "refs": [2]},
     ]
     for fields in ({"total": 3}, {"exclude": 0}, {"total": 2, "exclude": 3}):
-        data = [{"text": "不可用", "refs": [1], **fields}]
+        data = [{"text": "不可用", "scope":"actors", "refs": [1], **fields}]
         assert not assistant_model.checked_facts(json.dumps(data), sources)
     with pytest.raises(ValueError):
         assistant_model.checked_facts('[{"text":"来源无效","refs":[4]}]', sources)
@@ -1232,15 +1232,17 @@ def test_truth_rejected_edit_regenerates_from_sources_without_unapproved_text(ap
                 assert data["draft"][0]["text"] == "小芸拿伞时，外面正下雨。"
                 yield "YES"
         elif prompt == assistant_model.RECHECK:
-            yield "NO"
+            yield "NO 时间不合"
         else:
             assert prompt == assistant_model.SUPPLEMENT
+            assert data["review_note"] == "时间不合" and not data["facts"]
             assert "草稿" not in str(data) and "错误的顺序" not in str(data)
             yield '[{"text":"小芸拿伞时，外面正下雨。","refs":[1,2]}]'
 
     monkeypatch.setattr(assistant_model, "generate", model)
     rows = events(api, **truth_access(api), question="全书复盘")
     assert len(calls) == 6 and rows[1]["text"] == "小芸拿伞时，外面正下雨。"
+    assert "时间不合" not in str(rows)
     assert "错误的顺序" not in str(rows)
 
 
@@ -1283,7 +1285,7 @@ def test_recheck_keeps_citations_and_same_chapter_context_without_renumbering():
 
 
 def test_truth_count_includes_people_outside_the_original_group_once():
-    note = {"text": "原班七人有两人缺席，外援一人。", "total": 7, "extra": 1, "exclude": 2, "refs": [4]}
+    note = {"text": "原班七人有两人缺席，外援一人。", "scope": "actors", "total": 7, "extra": 1, "exclude": 2, "refs": [4]}
     result = assistant_model.checked_facts(json.dumps([note]), {4: {}})
     assert result[0]["count"] == "7 + 1 - 2 = 6"
     assert assistant_model.unanchored_order(
@@ -1298,7 +1300,7 @@ def test_truth_substitute_already_on_team_does_not_get_added_again(api, monkeypa
 
     async def model(client, settings, prompt, data, limit):
         if prompt == assistant_model.REPLAY_FACTS:
-            yield json.dumps([{"text": original, "total": 6, "extra": 1, "exclude": 1, "refs": [2, 1]}])
+            yield json.dumps([{"text": original, "scope": "actors", "total": 6, "extra": 1, "exclude": 1, "refs": [2, 1]}])
         elif prompt == assistant_model.MEMBERSHIP:
             assert list(data["sources"]) == [1, 2]
             assert data["count"] == "6 + 1 - 1 = 6"
@@ -1317,3 +1319,9 @@ def test_truth_substitute_already_on_team_does_not_get_added_again(api, monkeypa
     rows = events(api, **truth_access(api), question="复盘全书")
     assert rows[1]["text"] == "门外有雨。"
     assert corrected not in str(rows)
+
+
+def test_replay_never_applies_actor_arithmetic_to_another_population():
+    for scope in ("", "victims", "unknown"):
+        note = {"text": "人数", "scope": scope, "total": 7, "exclude": 1, "refs": [1]}
+        assert assistant_model.checked_facts(json.dumps([note]), {1: {}}) == []
