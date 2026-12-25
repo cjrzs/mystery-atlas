@@ -27,7 +27,10 @@ _TITLE = re.compile(
     r"professor|captain|colonel|master|detective|m|mme|mlle)\.?\s+(.+)$"
 )
 _SUFFIX = re.compile(
-    r"(先生|小姐|太太|夫人|女士|警官|警长|警部|探长|医生|老师|教授|博士|律师|队长|主任|老爷|少爷)$"
+    r"(先生|小姐|太太|夫人|女士|警官|警长|警部|刑警|探长|医师|医生|老师|教授|博士|律师|队长|主任|老爷|少爷)$"
+)
+_RELATIVE = re.compile(
+    r".+(?:的|之)(?:父亲?|母亲?|儿子|子|女儿?|妻子?|丈夫|夫|兄弟?|姐妹?|哥哥|弟弟|姐姐|妹妹)$"
 )
 _GENERIC = re.compile(
     r"^(?:the |a |an |my |our |his |her |their |poor |young |old |this |that |your |dear |"
@@ -52,23 +55,28 @@ def _parts(name: str) -> tuple[str, str]:
 
 
 def _forms(name: str) -> set[str]:
-    if _GENERIC.match(name):
+    if _GENERIC.match(name) or _RELATIVE.fullmatch(name):
         return set()
     _, body = _parts(name)
     forms = {body} if body else set()
-    parts = re.split(r"[\s·・]+", body)
+    parts = re.split(r"[\s·・]+|(?<=[一-鿿])\.(?=[一-鿿])", body)
     if len(parts) > 1:
         forms.update(x for x in (parts[0], parts[-1]) if len(x.strip(".")) > 1)
     elif re.fullmatch("[一-鿿]{2,6}", body):
         forms.update((body[0], body[1:]))
-        if len(body) >= 4:
-            forms.update((body[:2], body[2:]))
+        for size in (2, 3):
+            if len(body) > size:
+                forms.add(body[:size])
+                if len(body) - size >= 2:
+                    forms.add(body[size:])
         if body[0] in "小老阿":
             forms.add(body[-1])
     return forms
 
 
 def _variant(a: str, b: str) -> bool:
+    if _RELATIVE.fullmatch(a) or _RELATIVE.fullmatch(b):
+        return False
     ta, ba = _parts(a)
     tb, bb = _parts(b)
     if not ba or not bb or _GENERIC.match(a) or _GENERIC.match(b):

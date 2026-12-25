@@ -68,6 +68,23 @@ def test_forward_and_reverse_aliases_and_chapter_boundaries(long, short):
     assert chapters[0].people[0].name == short
 
 
+def test_long_surnames_and_professions_need_corroboration():
+    chapters = [chapter(1, ("长谷川诚",), ("北川悠",)), chapter(2, ("长谷川",), ("北川医师",))]
+    assert len(project(chapters, 2, []).people) == 4
+    assert {(c.link.left, c.link.right) for c in candidates(chapters)} == {
+        ("长谷川", "长谷川诚"),
+        ("北川医师", "北川悠"),
+    }
+    chapters.append(chapter(3, ("长谷川宏",), ("北川律",)))
+    assert not candidates(chapters)
+
+
+def test_possessive_family_reference_is_not_a_short_form():
+    chapters = [chapter(1, ("顾宁", "顾宁的女儿"), ("顾宁的女儿",), ("顾宁之父",))]
+    assert len(project(chapters, 1, []).people) == 3
+    assert not candidates(chapters)
+
+
 def test_shared_surnames_relative_terms_and_direct_interactions_stay_distinct():
     chapters = [
         chapter(
