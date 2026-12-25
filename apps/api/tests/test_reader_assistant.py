@@ -1242,3 +1242,41 @@ def test_truth_rejected_edit_regenerates_from_sources_without_unapproved_text(ap
     rows = events(api, **truth_access(api), question="全书复盘")
     assert len(calls) == 6 and rows[1]["text"] == "小芸拿伞时，外面正下雨。"
     assert "错误的顺序" not in str(rows)
+
+
+
+def test_truth_near_duplicate_is_rewritten_without_losing_an_event(api, monkeypatch):
+    final = "她把收据放回柜子，走到门边的时候才想起自己还拿着那把雨伞。直到翌日清晨，邻居在台阶上看见一排脚印，才知道她昨晚曾冒雨出门，走向了村口那条平时很少有人经过的小路。"
+
+    async def model(client, settings, prompt, data, limit):
+        if prompt == assistant_model.REPLAY_FACTS:
+            yield "[]"
+        elif prompt == assistant_model.REPLAY:
+            yield json.dumps([
+                {"text": final, "refs": [1]}, {"text": final.replace("柜子", "柜子里"), "refs": [2]}
+            ])
+        elif prompt == assistant_model.SUPPLEMENT:
+            yield '[{"text":"门外下着雨。","refs":[1]},{"text":"小芸拿着绿伞。","refs":[2]}]'
+        else:
+            assert prompt == assistant_model.REPLAY_CHECK
+            assert [p["index"] for p in data["draft"]] == [1, 2]
+            yield "YES"
+
+    monkeypatch.setattr(assistant_model, "generate", model)
+    rows = events(api, **truth_access(api), question="完整复盘")
+    assert [p["text"] for p in rows[1:-1]] == ["门外下着雨。", "小芸拿着绿伞。"]
+    assert "脚印" not in str(rows)
+    assert not assistant_model.repeated_paragraphs([{"text": final}, {"text": final[:30]}])
+
+
+def test_recheck_keeps_citations_and_same_chapter_context_without_renumbering():
+    check = {
+        "sources": {n: {"chapter": 1 if n < 5 else 2} for n in range(1, 11)},
+        "draft": [{"refs": [4]}, {"refs": [8]}],
+        "facts": [{"refs": [9]}],
+        "revised": [2],
+    }
+    reduced = assistant_model.recheck_context(check)
+    assert list(reduced["sources"]) == [3, 4, 7, 8, 9, 10]
+    assert len(check["sources"]) == 10
+    assert reduced["draft"] == check["draft"]
