@@ -255,7 +255,7 @@ def ask(
     settings = get_settings()
     reading = access(question, request, session, user)
     book, ceiling = reading.book, reading.ceiling
-    expected, history = reading.context(session, question.conversation)
+    expected, history, recent = reading.context(session, question.conversation)
     bind = session.get_bind()
     model = (settings.ai_truth_model if reading.truth_mode else "") or settings.ai_reading_model
     if not settings.ai_base_url or not model:
@@ -282,6 +282,10 @@ def ask(
                 blocks,
                 anchors,
                 summaries=summaries,
+            )
+        elif recent:
+            output = answer(
+                settings, question.question, history, ceiling, blocks, anchors, recent=recent
             )
         else:
             output = answer(settings, question.question, history, ceiling, blocks, anchors)

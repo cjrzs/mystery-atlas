@@ -352,6 +352,8 @@ def test_quote_followup_ranks_by_recent_topic_without_changing_question(api, mon
         (f"{q} 小芸拿着什么？ 是什么颜色？", True),
     ]
     assert api.calls[-2][1]["question"] == q
+    assert list(api.calls[-2][1]["sources"]) == [2]
+    assert len(api.calls[-1][1]["history"]) == 2
     assert "紫鹭" not in str(api.calls)
     assert not is_overview_question("他当时说了什么？给我原句。")
     assert plan("引用一句原话", False)[1] > plan("他是谁", False)[1]
@@ -566,7 +568,7 @@ def test_history_paging_and_deletion_during_generation(api, monkeypatch):
     assert older["turns"][-1]["question"] == "续问0"
     assert newest["turns"][0]["question"] == "续问1"
 
-    async def deleted(*args):
+    async def deleted(*args, **kwargs):
         yield {"text": "已经生成", "sources": []}
         with api.session_factory() as db:
             db.execute(delete(AssistantTurn).where(AssistantTurn.conversation_id == current["id"]))

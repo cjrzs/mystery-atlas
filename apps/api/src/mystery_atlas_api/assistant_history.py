@@ -195,7 +195,7 @@ class Reading:
 
     def context(self, db: Session, token: str | None):
         if not token:
-            return None, []
+            return None, [], set()
         previous = verify(token, self.book, self.reader, "chat")
         if (
             previous["ceiling"] > self.ceiling
@@ -225,7 +225,16 @@ class Reading:
             }
             for t in reversed(turns)
         ]
-        return (row.id, row.last_position), history
+        # Keep only coordinates, never use history text as evidence. The rows above
+        # have already passed the visibility and citation range checks.
+        recent = {
+            (ref["chapter"], ref["block"])
+            for turn in turns[:2]
+            for part in turn.parts
+            if not part.get("report_title")
+            for ref in part["sources"]
+        }
+        return (row.id, row.last_position), history, recent
 
     def save(self, bind: Engine, expected: tuple[str, int] | None, question: str, parts: list):
         # Persist the entire verified exchange atomically. An old stream cannot revive a
