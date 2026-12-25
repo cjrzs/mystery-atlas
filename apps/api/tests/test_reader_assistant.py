@@ -1136,7 +1136,7 @@ def test_replay_calculates_membership_and_keeps_event_order_separate():
         assistant_model.checked_facts('[{"text":"错误类型","refs":[1],"total":true}]', sources)
 
 
-def test_truth_review_retries_original_draft_with_same_evidence(api, monkeypatch):
+def test_truth_malformed_review_retries_original_draft_with_same_evidence(api, monkeypatch):
     calls = []
 
     async def model(client, settings, prompt, data, limit):
@@ -1153,10 +1153,9 @@ def test_truth_review_retries_original_draft_with_same_evidence(api, monkeypatch
             if "retry" in data:
                 yield "YES"
             else:
-                yield '[{"index":1,"text":"不可信修改","refs":[1]}]'
+                yield '[{"index":1,"text":"不可信修改","refs":[999]}]'
         else:
-            assert prompt == assistant_model.RECHECK
-            yield "NO"
+            raise AssertionError("unexpected model call")
 
     monkeypatch.setattr(assistant_model, "generate", model)
     rows = events(api, **truth_access(api), question="全书复盘")
@@ -1186,3 +1185,60 @@ def test_truth_discards_bad_fact_retries_interrupted_generation(api, monkeypatch
     rows = events(api, **truth_access(api), question="全书复盘")
     assert rows[1]["text"] == "门外下雨。"
     assert not any(t in str(rows) for t in ("中断草稿", "捏造的情节"))
+
+
+@pytest.mark.parametrize("first", ["empty", "rejected", "both_empty"])
+def test_truth_followup_recovery_stays_in_scope_and_requires_approval(api, monkeypatch, first):
+    access = truth_access(api)
+    drafts, checks = [], []
+
+    async def model(client, settings, prompt, data, limit):
+        if prompt == assistant_model.REPLAY_CHECK:
+            checks.append(data)
+            yield "NO" if len(checks) == 2 and first == "rejected" else "YES"
+        else:
+            drafts.append(data)
+            if len(drafts) == 1:
+                yield '[{"text":"门外有雨。","refs":[1]}]'
+            elif len(drafts) == 2:
+                yield '[{"text":"不应公开","refs":[1]}]' if first == "rejected" else "[]"
+            else:
+                yield "[]" if first == "both_empty" else '[{"text":"她拿着绿伞。","refs":[2]}]'
+
+    monkeypatch.setattr(assistant_model, "generate", model)
+    token = events(api, **access, question="天气如何？")[-1]["conversation"]
+    _, delta, done = events(api, **access, question="那她拿着什么？", conversation=token)
+    assert len(drafts) == 3 and drafts[1] == drafts[2]
+    assert done["type"] == "done" and "不应公开" not in str(delta)
+    if first == "both_empty":
+        assert not delta["sources"]
+    else:
+        assert delta["text"] == checks[-1]["draft"][0]["text"] == "她拿着绿伞。"
+
+
+def test_truth_rejected_edit_regenerates_from_sources_without_unapproved_text(api, monkeypatch):
+    calls = []
+
+    async def model(client, settings, prompt, data, limit):
+        calls.append(prompt)
+        if prompt == assistant_model.REPLAY_FACTS:
+            yield "[]"
+        elif prompt == assistant_model.REPLAY:
+            yield '[{"text":"草稿","refs":[1]}]'
+        elif prompt == assistant_model.REPLAY_CHECK:
+            if len(calls) == 3:
+                yield '[{"index":1,"text":"错误的顺序","refs":[1]}]'
+            else:
+                assert data["draft"][0]["text"] == "小芸拿伞时，外面正下雨。"
+                yield "YES"
+        elif prompt == assistant_model.RECHECK:
+            yield "NO"
+        else:
+            assert prompt == assistant_model.SUPPLEMENT
+            assert "草稿" not in str(data) and "错误的顺序" not in str(data)
+            yield '[{"text":"小芸拿伞时，外面正下雨。","refs":[1,2]}]'
+
+    monkeypatch.setattr(assistant_model, "generate", model)
+    rows = events(api, **truth_access(api), question="全书复盘")
+    assert len(calls) == 6 and rows[1]["text"] == "小芸拿伞时，外面正下雨。"
+    assert "错误的顺序" not in str(rows)
