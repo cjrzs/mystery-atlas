@@ -1063,3 +1063,35 @@ def test_pending_replay_cancellation_does_not_leave_a_model_task_running():
         assert stopped.is_set()
 
     asyncio.run(run())
+
+
+def test_truth_repairs_unanchored_order_and_verifies_the_replacement(api, monkeypatch):
+    prompts = []
+
+    async def model(client, settings, prompt, data, limit):
+        prompts.append(prompt)
+        if prompt == assistant_model.REPLAY:
+            yield '[{"text":"小芸是第三位到场的人。","refs":[2]},{"text":"门外有雨。","refs":[1]}]'
+        elif prompt == assistant_model.REPLAY_CHECK:
+            assert data["check_order"] == {1: ["第三位"]}
+            yield "YES"
+        elif prompt == assistant_model.ORDER_CHECK:
+            assert set(data["sources"]) == {2}
+            yield '[{"index":1,"text":"小芸拿着一把绿伞。","refs":[2]}]'
+        else:
+            assert prompt == assistant_model.RECHECK
+            assert "第三位" not in str(data)
+            assert data["revised"] == [1]
+            yield "YES"
+
+    monkeypatch.setattr(assistant_model, "generate", model)
+    rows = events(api, **truth_access(api), question="复盘")
+    assert [part["text"] for part in rows[1:-1]] == ["小芸拿着一把绿伞。", "门外有雨。"]
+    assert len(prompts) == 4
+
+
+def test_truth_ordinal_requires_its_own_paragraph_evidence():
+    paragraphs = [{"text": "第二位访客。", "refs": [1]}, {"text": "第四位访客。", "refs": [2]}]
+    sources = {1: {"text": "第二位访客和第四位访客。"}, 2: {"text": "访客。"}}
+    assert assistant_model.unanchored_order(paragraphs, sources, "") == {2: ["第四位"]}
+    assert assistant_model.unanchored_order(paragraphs, sources, "第四位访客？") == {}
