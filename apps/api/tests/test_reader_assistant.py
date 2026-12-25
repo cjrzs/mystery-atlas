@@ -1289,3 +1289,31 @@ def test_truth_count_includes_people_outside_the_original_group_once():
     assert assistant_model.unanchored_order(
         [{"text": "第一个解释要求第三个人出现。", "refs": [1]}], {1: {"text": "人"}}, ""
     ) == {1: ["第三个"]}
+
+
+
+def test_truth_substitute_already_on_team_does_not_get_added_again(api, monkeypatch):
+    original = "错误地把队友也加一次"
+    corrected = "原队员已在队内，替补从队外加入。"
+
+    async def model(client, settings, prompt, data, limit):
+        if prompt == assistant_model.REPLAY_FACTS:
+            yield json.dumps([{"text": original, "total": 6, "extra": 1, "exclude": 1, "refs": [2, 1]}])
+        elif prompt == assistant_model.MEMBERSHIP:
+            assert list(data["sources"]) == [1, 2]
+            assert data["count"] == "6 + 1 - 1 = 6"
+            assert original not in str(data)
+            yield corrected
+        else:
+            assert original not in str(data)
+            assert data["facts"][0]["text"] == corrected
+            if prompt == assistant_model.REPLAY:
+                yield '[{"text":"门外有雨。","refs":[1]}]'
+            else:
+                assert prompt == assistant_model.REPLAY_CHECK
+                yield "YES"
+
+    monkeypatch.setattr(assistant_model, "generate", model)
+    rows = events(api, **truth_access(api), question="复盘全书")
+    assert rows[1]["text"] == "门外有雨。"
+    assert corrected not in str(rows)
