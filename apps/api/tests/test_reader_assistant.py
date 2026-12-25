@@ -5,7 +5,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, delete
+from sqlalchemy import create_engine, delete, select
 from sqlalchemy.orm import Session
 
 from mystery_atlas_api import assistant_model
@@ -247,8 +247,73 @@ def test_long_book_retrieval_graph_and_context_budget():
     assert sum(len(p.text) + 32 for p in selected) <= MAX_CONTEXT
 
 
-def test_verifier_can_replace_overstatement_only_with_exact_passage(api, monkeypatch):
-    async def model(_client, _settings, prompt, _data, _limit):
+@pytest.mark.parametrize("verdict", ["YES", "NO", "FIX 再改一次", "QUOTE 门外下着雨。"])
+def test_reading_interpretation_correction_needs_fresh_approval(api, monkeypatch, verdict):
+    checks = []
+    revised = "我觉得这把伞可能是用来避雨的，门外正下着雨。"
+
+    async def model(_client, _settings, prompt, data, _limit):
+        if prompt == assistant_model.CHECK:
+            checks.append(data)
+            yield "FIX " + revised if len(checks) == 1 else verdict
+        else:
+            assert prompt == assistant_model.ANSWER
+            yield '{"text":"她肯定要顶着暴雨出门。","refs":[1,2]}'
+
+    monkeypatch.setattr(assistant_model, "generate", model)
+    rows = events(api, question="你怎么看这段剧情里小芸拿伞的举动？")
+    assert checks[1] == {**checks[0], "claim": revised}
+    assert checks[1]["through_chapter"] == 1
+    assert [s["block"] for s in checks[1]["sources"]] == [1, 2]
+    assert "暴雨" not in str(rows) and "原文写道" not in str(rows)
+    if verdict == "YES":
+        assert rows[1]["text"] == revised
+        assert rows[1]["sources"] == checks[1]["sources"]
+    else:
+        assert rows[1]["sources"] == []
+        assert revised not in str(rows)
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        '[{"text":"下雨了。","refs":[1]},{"text":"我觉得这把伞能用上。","refs":[1,2]}]',
+        '{"text":"下雨了。","refs":[1],"text":"我觉得这把伞能用上。","refs":[1,2]}',
+    ],
+)
+def test_multiple_reading_points_retain_their_own_evidence(api, monkeypatch, output):
+    checks = []
+
+    async def model(_client, _settings, prompt, data, _limit):
+        if prompt == assistant_model.CHECK:
+            checks.append(data)
+            yield "YES"
+        else:
+            for i in range(0, len(output), 5):
+                yield output[i : i + 5]
+
+    monkeypatch.setattr(assistant_model, "generate", model)
+    _, first, second, done = events(api, question="天气怎么样？你觉得雨伞能用上吗？")
+    assert done["type"] == "done"
+    assert [p["block"] for p in first["sources"]] == [1]
+    assert [p["block"] for p in second["sources"]] == [1, 2]
+    assert checks[1]["previous"] == [first["text"]]
+    assert checks[1]["claim"] == second["text"]
+
+
+def test_ambiguous_repeated_citations_cannot_override_the_original_refs(api, monkeypatch):
+    async def model(_client, _settings, prompt, data, _limit):
+        assert prompt == assistant_model.ANSWER
+        yield '{"text":"不应显示","refs":[3],"refs":[1]}'
+
+    monkeypatch.setattr(assistant_model, "generate", model)
+    rows = events(api)
+    assert rows[-1]["type"] == "error"
+    assert "不应显示" not in str(rows)
+
+
+def test_verifier_never_substitutes_raw_quote_for_an_answer(api, monkeypatch):
+    async def model(_client, _settings, prompt, data, _limit):
         if prompt == assistant_model.CHECK:
             yield "QUOTE 门外下着雨。"
         else:
@@ -256,8 +321,34 @@ def test_verifier_can_replace_overstatement_only_with_exact_passage(api, monkeyp
 
     monkeypatch.setattr(assistant_model, "generate", model)
     rows = events(api)
-    assert rows[1]["text"] == "原文写道「门外下着雨。」"
-    assert "暴雨" not in str(rows)
+    assert rows[1]["sources"] == []
+    assert "门外下着雨" not in str(rows) and "暴雨" not in str(rows)
+
+
+def test_tight_context_keeps_late_evidence_and_allows_short_requested_quote(api, monkeypatch):
+    with api.session_factory() as session:
+        book = session.scalar(select(BookImport).where(BookImport.work_id == "open"))
+        book.chapters = [
+            {"number": 1, "text": ("街角的商店。" * 30 + "\n\n") * 24 + "雨伞放在门廊。"},
+            {"number": 2, "text": "不可见的紫鹭。"},
+        ]
+        session.commit()
+
+    async def model(_client, _settings, prompt, data, _limit):
+        assert "紫鹭" not in json.dumps(data, ensure_ascii=False)
+        if prompt == assistant_model.EXPAND:
+            yield "umbrella"
+        elif prompt == assistant_model.ANSWER:
+            ref = next(i for i, src in data["sources"].items() if src["block"] == 25)
+            yield json.dumps({"text": "位置很明确，“雨伞放在门廊。”", "refs": [ref]})
+        else:
+            assert prompt == assistant_model.CHECK
+            yield "YES"
+
+    monkeypatch.setattr(assistant_model, "generate", model)
+    rows = events(api, question="雨伞在哪？请引用原话。")
+    assert rows[1]["sources"] == [{"chapter": 1, "block": 25, "text": "雨伞放在门廊。"}]
+    assert "雨伞放在门廊" in rows[1]["text"]
 
 
 def test_empty_or_invalid_model_output_fails_closed(api, monkeypatch):

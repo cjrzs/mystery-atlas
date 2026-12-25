@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 GUEST_COOKIE = "atlas_reader"
 GUEST_TTL = 365 * 86400
 slots = BoundedSemaphore(max(1, get_settings().ai_max_concurrency))
-INSUFFICIENT = "当前可见原文不足以确认这一点。你可以问已出场的人物、发生的事或具体线索。"
+INSUFFICIENT = "读到这里，我还没法确定。可以说说是哪个细节让你这么想的吗？"
 
 
 class Scope(BaseModel):

@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, BookOpen, History, MessageSquarePlus, ShieldAlert, ShieldCheck, Square } from "lucide-react";
+import { ArrowUp, BookOpen, ChevronDown, History, MessageSquarePlus, ShieldAlert, ShieldCheck, Square } from "lucide-react";
 import { AssistantHistory } from "./assistant-history";
-import type { AnswerPart } from "@/lib/book-assistant";
+import type { AnswerPart, Citation } from "@/lib/book-assistant";
 import type { Assistant } from "./use-book-assistant";
 
 export function BookAssistant({ chat, title }: { chat: Assistant; title: string }) {
@@ -63,7 +63,7 @@ export function BookAssistant({ chat, title }: { chat: Assistant; title: string 
               "完整复盘全书，按时间还原诡计，逐步解释推理链、误导和伏笔。",
               "哪些证据能锁定责任人？哪些结论仍有疑点？",
               "从结局倒推，最早的伏笔在哪里？",
-            ] : ["这本书截至目前讲了什么故事？", "已出场的人物之间有什么关系？", "有哪些值得留意的线索？"]).map(q =>
+            ] : ["这本书截至目前讲了什么故事？", "已出场的人物之间有什么关系？", "你觉得哪个细节最值得留意？为什么？"]).map(q =>
               <button key={q} type="button" onClick={() => chat.setDraft(q)} disabled={chat.busy}
                 className="block cursor-pointer rounded-xl bg-ink/[0.04] px-3 py-2 text-left hover:bg-ink/[0.08]">{q}</button>)}
           </div>
@@ -86,31 +86,31 @@ export function BookAssistant({ chat, title }: { chat: Assistant; title: string 
                     <span className="rounded-md bg-ink/[0.05] px-1.5 py-0.5 text-[11px] text-ink-muted">{part.basis}</span>
                   </div>
                 )}
-                <Evidence part={part} truth={turn.truth_mode} chat={chat} />
+                <p className="whitespace-pre-line">{part.text}</p>
               </div>)}
+            <AnswerSources parts={turn.parts.filter(part => !part.report_title)} onCite={chat.onCite} />
             {turn.truth_mode && turn.parts.some(part => part.report_title) && (
-              <div className="space-y-1 border-t border-line/70 pt-3">
-                <h3 className="pb-1 text-xs font-semibold text-ink-muted">整书分析依据 · 展开核对原文</h3>
+              <details className="border-t border-line/70 pt-2">
+                <summary className="cursor-pointer text-xs font-medium text-ink-muted">整书分析依据</summary>
                 {turn.parts.filter(part => part.report_title).map((part, i) => (
-                  <details key={i} className="rounded-lg bg-ink/[0.04] px-3 py-2 text-[13px]">
-                    <summary className="cursor-pointer text-[13px] font-medium">
-                      {part.section} · {part.report_title}
-                    </summary>
+                  <details key={i} className="mt-2 rounded-lg bg-ink/[0.04] px-3 py-2 text-[13px]">
+                    <summary className="cursor-pointer font-medium">{part.section} · {part.report_title}</summary>
                     <div className="mt-2 space-y-2">
                       <span className="text-xs font-medium text-crimson">{part.basis}</span>
-                      <Evidence part={part} truth chat={chat} />
+                      <p className="whitespace-pre-line">{part.text}</p>
+                      <AnswerSources parts={[part]} onCite={chat.onCite} />
                     </div>
                   </details>
                 ))}
-              </div>
+              </details>
             )}
           </div>)}
-        {chat.busy && <p role="status" className="animate-pulse text-xs text-ink-muted">正在核对原文…</p>}
+        {chat.busy && <p role="status" className="animate-pulse text-xs text-ink-muted">正在思考…</p>}
         {chat.error && <p role="alert" className="text-xs text-crimson">{chat.error}</p>}
       </div>
       <form className="flex items-end gap-2 border-t border-line/70 p-3"
         onSubmit={event => { event.preventDefault(); follow.current = true; void chat.send(); }}>
-        <textarea rows={2} maxLength={800} aria-label="询问本书助手" placeholder={chat.truthMode ? "复盘全书，追问动机、诡计和证据…" : "询问人物关系、线索或矛盾…"}
+        <textarea rows={2} maxLength={800} aria-label="询问本书助手" placeholder={chat.truthMode ? "复盘全书，追问动机、诡计和证据…" : "聊聊你对人物、情节或线索的看法…"}
           disabled={!chat.ready || chat.busy} value={chat.draft} onChange={e => chat.setDraft(e.target.value)}
           onKeyDown={e => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -133,31 +133,33 @@ export function BookAssistant({ chat, title }: { chat: Assistant; title: string 
   );
 }
 
+function AnswerSources({ parts, onCite }: { parts: AnswerPart[]; onCite: Assistant["onCite"] }) {
+  // The reader opens the whole paragraph, even when several excerpts support the answer.
+  const locations = new Map<string, Citation>();
+  for (const part of parts) {
+    for (const source of part.sources) {
+      const key = `${source.chapter}:${source.block}`;
+      if (!locations.has(key)) locations.set(key, source);
+    }
+  }
+  if (!locations.size) return null;
 
-function Evidence({ part, truth, chat }: { part: AnswerPart; truth: boolean; chat: Assistant }) {
   return (
-    <>
-      <p className="whitespace-pre-line">{part.text}</p>
-      {part.sources.length > 0 && (
-        <div className={truth ? "flex flex-wrap gap-1.5" : "space-y-1.5"}>
-          {part.sources.map((source, k) => {
-            if (truth && part.sources.slice(0, k).some(
-              prev => prev.chapter === source.chapter && prev.block === source.block,
-            )) return null;
-            return (
-              <button type="button" key={k} title={source.text} onClick={() => chat.onCite(source)}
-                className={truth ?
-                  "cursor-pointer rounded-md bg-teal-archive/10 px-2 py-1 text-left hover:bg-teal-archive/20" :
-                  "block w-full cursor-pointer rounded-lg border border-line/70 bg-ink/[0.025] px-2.5 py-1.5 text-left hover:bg-teal-archive/10"}>
-                <span className="flex items-center gap-1 text-[11px] font-medium text-teal-archive">
-                  <BookOpen size={12} />第 {source.chapter} 章 · 第 {source.block} 段
-                </span>
-                {!truth && <span className="line-clamp-2 text-xs text-ink-muted">{source.text}</span>}
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </>
+    <details className="group/sources">
+      <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded py-1 text-xs text-teal-archive hover:underline [&::-webkit-details-marker]:hidden">
+        <BookOpen aria-hidden size={13} />
+        查看原文 · {locations.size} 处
+        <ChevronDown aria-hidden size={13} className="group-open/sources:rotate-180" />
+      </summary>
+      <div className="mt-1 space-y-1 border-l border-line pl-2">
+        {Array.from(locations, ([key, source]) => (
+          <button type="button" key={key} onClick={() => onCite(source)}
+            className="block w-full cursor-pointer rounded-md px-2 py-1.5 text-left hover:bg-teal-archive/10">
+            <span className="block text-[11px] font-medium text-teal-archive">第 {source.chapter} 章 · 第 {source.block} 段</span>
+            <span className="line-clamp-2 text-xs text-ink-muted">{source.text}</span>
+          </button>
+        ))}
+      </div>
+    </details>
   );
 }

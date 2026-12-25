@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .assistant_usage import DISCUSSION_RE
 from .models import AnalysisJob, BookImport
 from .parsers import ensure_chapter_blocks
 
@@ -23,7 +24,7 @@ OVERVIEW_RE = re.compile(
 
 
 def is_overview_question(question: str) -> bool:
-    return bool(OVERVIEW_RE.search(question or ""))
+    return bool(OVERVIEW_RE.search(question or "") and not DISCUSSION_RE.search(question or ""))
 
 
 @dataclass(frozen=True)
@@ -186,14 +187,19 @@ def retrieve(
         if any(q in block.text for q in hints.get(block.chapter, ())):
             score += 5
         scores.append(score + int(block.chapter == ceiling))
-    selected: set[int] = set()
+    # fit() consumes this sequence in priority order. Keep the best hits first.
+    selected: dict[int, None] = {}
     remaining = MAX_CONTEXT
     for i in heapq.nlargest(200, range(len(scores)), key=scores.__getitem__):
-        for j in (i, i - 1, i + 1):
+        # Short exchanges often place the answer one line after a clarifying question.
+        adjacent = (i, i - 1, i + 1)
+        if i + 1 < len(blocks) and len(blocks[i + 1].text) <= 80:
+            adjacent += (i + 2,)
+        for j in adjacent:
             if j < 0 or j >= len(blocks) or j in selected or blocks[j].chapter != blocks[i].chapter:
                 continue
             cost = len(blocks[j].text) + 32
             if cost <= remaining:
-                selected.add(j)
+                selected[j] = None
                 remaining -= cost
-    return [blocks[i] for i in sorted(selected)]
+    return [blocks[i] for i in selected]

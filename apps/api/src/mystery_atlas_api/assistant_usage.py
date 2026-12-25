@@ -3,6 +3,13 @@
 import json
 import re
 
+DISCUSSION_RE = re.compile(
+    r"怎么看|你觉得|你认为|看法|怎么理解|如何理解|解读|什么意思|意味着|用意|作用|"
+    r"可疑|可信吗|可靠|合理吗|说得通|有道理|分析一下|写法|叙事|为什么|为何|"
+    r"\b(?:why|interpret|opinion|what do you think|how do you read)\b",
+    re.IGNORECASE,
+)
+
 
 def count(value) -> int:
     s = (
@@ -20,6 +27,8 @@ def plan(question: str, truth: bool) -> tuple[str, int, int]:
         return "全书复盘", 22000, 65000
     if truth:
         return "真相追问", 5600, 16000
+    if DISCUSSION_RE.search(question):
+        return "阅读讨论", 6500, 18000
     if re.search(
         r"讲了什么|说了什么|写了什么|什么故事|什么内容|主要内容|主要讲|剧情|梗概|大意|简介|概要|概览|故事线|主线|脉络|目前发生了什么|前几章|总结|概括|story|summary|summarize|plot|overview",
         question,
