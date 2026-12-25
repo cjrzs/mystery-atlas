@@ -692,10 +692,10 @@ def test_truth_material_and_history_never_cross_into_normal_mode(api, monkeypatc
     monkeypatch.setattr(get_settings(), "ai_truth_model", "truth-test")
 
     async def model(client, settings, prompt, data, limit):
-        if prompt in (assistant_model.REPLAY, assistant_model.REPLAY_CHECK):
+        if prompt in (assistant_model.REPLAY, assistant_model.REPLAY_FOLLOW_UP, assistant_model.REPLAY_CHECK):
             assert settings.ai_reading_model == "truth-test"
             api.calls.append((prompt, data))
-            if prompt == assistant_model.REPLAY:
+            if prompt != assistant_model.REPLAY_CHECK:
                 yield '```json\n[{"basis":"综合推断",'
                 yield '"text":"复盘专有回答","refs":[2,3]}]\n```'
             else:
@@ -867,6 +867,24 @@ def test_replay_never_streams_unapproved_edits_or_drafts(api, monkeypatch, verdi
     rows = events(api, **truth_access(api), question="复盘全书")
     assert [r["type"] for r in rows] == ["start", "error"]
     assert "草稿" not in str(rows) and "未获批准" not in str(rows)
+
+
+def test_truth_follow_up_uses_its_own_prompt_and_keeps_the_question_last(api, monkeypatch):
+    q = "怎么排除另一种可能？"
+
+    async def model(client, settings, prompt, data, limit):
+        assert not data["full"] and data["question"] == q
+        if prompt == assistant_model.REPLAY_CHECK:
+            assert data["draft"][0]["text"] == "门外正下雨。"
+            yield "YES"
+        else:
+            assert prompt == assistant_model.REPLAY_FOLLOW_UP
+            assert list(data)[-1] == "question"
+            yield '[{"text":"门外正下雨。","refs":[1]}]'
+
+    monkeypatch.setattr(assistant_model, "generate", model)
+    _, part, _ = events(api, **truth_access(api), question=q)
+    assert part["text"] == "门外正下雨。"
 
 
 def test_legacy_last_chapter_is_hidden_until_truth_confirmation(api):
