@@ -248,7 +248,7 @@ def test_long_book_retrieval_graph_and_context_budget():
     assert sum(len(p.text) + 32 for p in selected) <= MAX_CONTEXT
 
 
-@pytest.mark.parametrize("verdict", ["YES", "NO", "FIX 再改一次", "QUOTE 门外下着雨。"])
+@pytest.mark.parametrize("verdict", ["YES", "NO", "REWRITE", "FIX 再改一次", "QUOTE 门外下着雨。"])
 def test_reading_interpretation_correction_needs_fresh_approval(api, monkeypatch, verdict):
     checks = []
     revised = "我觉得这把伞可能是用来避雨的，门外正下着雨。"
@@ -256,7 +256,11 @@ def test_reading_interpretation_correction_needs_fresh_approval(api, monkeypatch
     async def model(_client, _settings, prompt, data, _limit):
         if prompt == assistant_model.CHECK:
             checks.append(data)
-            yield "FIX " + revised if len(checks) == 1 else verdict
+            yield "REWRITE" if len(checks) == 1 else verdict
+        elif prompt == assistant_model.REWRITE:
+            assert "claim" not in data and "暴雨" not in str(data)
+            assert data["sources"] == checks[0]["sources"]
+            yield revised
         else:
             assert prompt == assistant_model.ANSWER
             yield '{"text":"她肯定要顶着暴雨出门。","refs":[1,2]}'
@@ -313,10 +317,11 @@ def test_ambiguous_repeated_citations_cannot_override_the_original_refs(api, mon
     assert "不应显示" not in str(rows)
 
 
-def test_verifier_never_substitutes_raw_quote_for_an_answer(api, monkeypatch):
+@pytest.mark.parametrize("review", ["QUOTE 门外下着雨。", "FIX 说得太满，门外下着雨。"])
+def test_verifier_never_substitutes_its_own_output_for_an_answer(api, monkeypatch, review):
     async def model(_client, _settings, prompt, data, _limit):
         if prompt == assistant_model.CHECK:
-            yield "QUOTE 门外下着雨。"
+            yield review
         else:
             yield '{"text":"暴雨持续了一整夜。","refs":[1]}'
 
