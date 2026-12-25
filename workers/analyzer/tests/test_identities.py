@@ -136,6 +136,44 @@ def test_alias_cannot_bridge_two_people_through_a_third_name():
     assert len(cast.people) == 2 and len(cast.relations) == 1
 
 
+def test_earlier_nickname_does_not_block_a_verified_short_name():
+    chapters = [chapter(1, ("林若秋",)), chapter(2, ("小鹿",)), chapter(3, ("若秋",))]
+    links = [
+        IdentityLink(
+            left="小鹿",
+            right="林若秋",
+            kind="context",
+            reveal=2,
+            evidence=[quote(2, "林若秋的外号是小鹿")],
+        ),
+        IdentityLink(
+            left="若秋",
+            right="林若秋",
+            kind="short",
+            reveal=3,
+            evidence=[quote(3, "大家叫林若秋为若秋")],
+        ),
+    ]
+    early = project(chapters, 2, links)
+    assert early.resolve("小鹿") == "林若秋" and early.resolve("若秋") is None
+    for order in (links, links[::-1]):
+        cast = project(chapters, 3, order)
+        assert len(cast.people) == 1
+        assert cast.resolve("若秋") == cast.resolve("小鹿") == "林若秋"
+        assert cast.reveal["小鹿"] == 2 and cast.reveal["若秋"] == 3
+    chapters.append(chapter(4, ("黑衣人",), relations=[("若秋", "黑衣人")]))
+    links.append(
+        IdentityLink(
+            left="黑衣人",
+            right="林若秋",
+            kind="identity",
+            reveal=4,
+            evidence=[quote(4, "有人称黑衣人是林若秋")],
+        )
+    )
+    assert len(project(chapters, 4, links).people) == 2
+
+
 def test_ambiguous_model_decisions_are_not_committed():
     batch = candidates([chapter(1, ("John Grey",)), chapter(2, ("Grey",))])
     assert len(batch) == 1

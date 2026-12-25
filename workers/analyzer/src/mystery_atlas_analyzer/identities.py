@@ -240,7 +240,10 @@ def project(chapters: list[ChapterAnalysis], horizon: int, links: list[IdentityL
                         ),
                     ),
                 )
-    for link in sorted(links, key=lambda l: (l.kind == "identity", l.reveal)):
+    # Compare short names before introducing nicknames with unrelated spellings.
+    # Each link still requires its own disclosure chapter and a conflict-free group.
+    priority = {"short": 0, "context": 1, "identity": 2}
+    for link in sorted(links, key=lambda link: (priority[link.kind], link.reveal)):
         if link.reveal <= horizon and all(
             q.verified and q.chapter <= link.reveal for q in link.evidence
         ):
