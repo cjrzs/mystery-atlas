@@ -1271,12 +1271,21 @@ def test_truth_near_duplicate_is_rewritten_without_losing_an_event(api, monkeypa
 
 def test_recheck_keeps_citations_and_same_chapter_context_without_renumbering():
     check = {
-        "sources": {n: {"chapter": 1 if n < 5 else 2} for n in range(1, 11)},
+        "sources": {n: {"chapter": 1 if n < 5 else 2 if n < 11 else 3} for n in range(1, 13)},
         "draft": [{"refs": [4]}, {"refs": [8]}],
         "facts": [{"refs": [9]}],
         "revised": [2],
     }
     reduced = assistant_model.recheck_context(check)
-    assert list(reduced["sources"]) == [3, 4, 7, 8, 9, 10]
-    assert len(check["sources"]) == 10
+    assert list(reduced["sources"]) == list(range(1, 11))
+    assert len(check["sources"]) == 12
     assert reduced["draft"] == check["draft"]
+
+
+def test_truth_count_includes_people_outside_the_original_group_once():
+    note = {"text": "原班七人有两人缺席，外援一人。", "total": 7, "extra": 1, "exclude": 2, "refs": [4]}
+    result = assistant_model.checked_facts(json.dumps([note]), {4: {}})
+    assert result[0]["count"] == "7 + 1 - 2 = 6"
+    assert assistant_model.unanchored_order(
+        [{"text": "第一个解释要求第三个人出现。", "refs": [1]}], {1: {"text": "人"}}, ""
+    ) == {1: ["第三个"]}
