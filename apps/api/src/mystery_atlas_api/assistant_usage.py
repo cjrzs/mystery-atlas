@@ -5,10 +5,23 @@ import re
 
 DISCUSSION_RE = re.compile(
     r"怎么看|你觉得|你认为|看法|怎么理解|如何理解|解读|什么意思|意味着|用意|作用|"
-    r"可疑|可信吗|可靠|合理吗|说得通|有道理|分析一下|写法|叙事|为什么|为何|"
+    r"感受|可疑|可信吗|可靠|合理吗|说得通|有道理|分析一下|写法|叙事|为什么|为何|"
     r"\b(?:why|interpret|opinion|what do you think|how do you read)\b",
     re.IGNORECASE,
 )
+
+
+def requests_quote(question: str) -> bool:
+    """Distinguish requests for actual wording from instructions to paraphrase."""
+    return bool(
+        re.search(r"引用|原话|原句|原文|摘录|\b(?:quote|verbatim)\b", question, re.IGNORECASE)
+        and not re.search(
+            r"(?:别|不要|不用|无需|不必|避免|禁止|不想).{0,8}(?:引用|原话|原句|原文|摘录)"
+            r"|(?:do not|don't|without|no)\s+(?:quot\w*|verbatim)",
+            question,
+            re.IGNORECASE,
+        )
+    )
 
 
 def count(value) -> int:
@@ -27,6 +40,8 @@ def plan(question: str, truth: bool) -> tuple[str, int, int]:
         return "全书复盘", 22000, 65000
     if truth:
         return "真相追问", 5600, 16000
+    if requests_quote(question):
+        return "原句核对", 6500, 18000
     if DISCUSSION_RE.search(question):
         return "阅读讨论", 6500, 18000
     if re.search(

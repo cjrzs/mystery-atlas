@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .assistant_usage import DISCUSSION_RE
+from .assistant_usage import DISCUSSION_RE, requests_quote
 from .models import AnalysisJob, BookImport
 from .parsers import ensure_chapter_blocks
 
@@ -24,7 +24,11 @@ OVERVIEW_RE = re.compile(
 
 
 def is_overview_question(question: str) -> bool:
-    return bool(OVERVIEW_RE.search(question or "") and not DISCUSSION_RE.search(question or ""))
+    return bool(
+        OVERVIEW_RE.search(question or "")
+        and not DISCUSSION_RE.search(question or "")
+        and not requests_quote(question or "")
+    )
 
 
 @dataclass(frozen=True)

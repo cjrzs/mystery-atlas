@@ -9,7 +9,8 @@ from sqlalchemy import create_engine, delete, select
 from sqlalchemy.orm import Session
 
 from mystery_atlas_api import assistant_model
-from mystery_atlas_api.assistant_context import MAX_CONTEXT, Passage, retrieve
+from mystery_atlas_api.assistant_context import MAX_CONTEXT, Passage, is_overview_question, retrieve
+from mystery_atlas_api.assistant_usage import plan, requests_quote
 from mystery_atlas_api.config import get_settings
 from mystery_atlas_api.database import Base, get_session
 from mystery_atlas_api.models import (
@@ -323,6 +324,34 @@ def test_verifier_never_substitutes_raw_quote_for_an_answer(api, monkeypatch):
     rows = events(api)
     assert rows[1]["sources"] == []
     assert "门外下着雨" not in str(rows) and "暴雨" not in str(rows)
+
+
+def test_quote_followup_ranks_by_recent_topic_without_changing_question(api, monkeypatch):
+    from mystery_atlas_api.hybrid import Search
+
+    calls = []
+
+    def rank(_self, query, expanded, anchors, wide, previous):
+        calls.append((query, wide))
+        return [Passage(1, 1, "门外下着雨。"), Passage(1, 2, "小芸拿着一把绿伞。")]
+
+    monkeypatch.setattr(assistant, "candidates", lambda *_: Search("open", 1, False, 2, None))
+    monkeypatch.setattr(Search, "rank", rank)
+    first = events(api, question="小芸拿着什么？")[-1]
+    second = events(api, question="是什么颜色？", conversation=first["conversation"])[-1]
+    q = "请引用一句描写她的原话，谈谈感受。"
+    events(api, question=q, conversation=second["conversation"])
+    assert calls == [
+        ("小芸拿着什么？", False),
+        ("是什么颜色？", False),
+        (f"{q} 小芸拿着什么？ 是什么颜色？", True),
+    ]
+    assert api.calls[-2][1]["question"] == q
+    assert "紫鹭" not in str(api.calls)
+    assert not is_overview_question("他当时说了什么？给我原句。")
+    assert plan("引用一句原话", False)[1] > plan("他是谁", False)[1]
+    assert not requests_quote("不要引用原文，用自己的话说")
+    assert not requests_quote("Don't quote the novel")
 
 
 def test_tight_context_keeps_late_evidence_and_allows_short_requested_quote(api, monkeypatch):
