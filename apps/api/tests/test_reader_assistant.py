@@ -692,6 +692,9 @@ def test_truth_material_and_history_never_cross_into_normal_mode(api, monkeypatc
     monkeypatch.setattr(get_settings(), "ai_truth_model", "truth-test")
 
     async def model(client, settings, prompt, data, limit):
+        if prompt == assistant_model.REPLAY_FACTS:
+            yield "[]"
+            return
         if prompt in (assistant_model.REPLAY, assistant_model.REPLAY_FOLLOW_UP, assistant_model.REPLAY_CHECK):
             assert settings.ai_reading_model == "truth-test"
             api.calls.append((prompt, data))
@@ -791,6 +794,9 @@ def test_replay_replaces_a_gap_in_place_and_rechecks_the_complete_story(api, mon
     calls = []
 
     async def model(client, settings, prompt, data, limit):
+        if prompt == assistant_model.REPLAY_FACTS:
+            yield "[]"
+            return
         calls.append(prompt)
         if prompt == assistant_model.REPLAY:
             assert data["full"] and "requested_sections" not in data
@@ -828,6 +834,9 @@ def test_replay_replaces_a_gap_in_place_and_rechecks_the_complete_story(api, mon
 )
 def test_replay_retries_invalid_draft_without_streaming_fragments(api, monkeypatch, bad):
     async def model(client, settings, prompt, data, limit):
+        if prompt == assistant_model.REPLAY_FACTS:
+            yield "[]"
+            return
         if prompt == assistant_model.REPLAY:
             yield bad
         elif prompt == assistant_model.SUPPLEMENT:
@@ -855,6 +864,9 @@ def test_replay_retries_invalid_draft_without_streaming_fragments(api, monkeypat
 )
 def test_replay_never_streams_unapproved_edits_or_drafts(api, monkeypatch, verdict):
     async def model(client, settings, prompt, data, limit):
+        if prompt == assistant_model.REPLAY_FACTS:
+            yield "[]"
+            return
         if prompt in (assistant_model.REPLAY, assistant_model.SUPPLEMENT):
             yield '[{"text":"草稿","refs":[1]}]'
         elif prompt == assistant_model.REPLAY_CHECK:
@@ -1069,6 +1081,9 @@ def test_truth_repairs_unanchored_order_and_verifies_the_replacement(api, monkey
     prompts = []
 
     async def model(client, settings, prompt, data, limit):
+        if prompt == assistant_model.REPLAY_FACTS:
+            yield "[]"
+            return
         prompts.append(prompt)
         if prompt == assistant_model.REPLAY:
             yield '[{"text":"小芸是第三位到场的人。","refs":[2]},{"text":"门外有雨。","refs":[1]}]'
@@ -1095,3 +1110,79 @@ def test_truth_ordinal_requires_its_own_paragraph_evidence():
     sources = {1: {"text": "第二位访客和第四位访客。"}, 2: {"text": "访客。"}}
     assert assistant_model.unanchored_order(paragraphs, sources, "") == {2: ["第四位"]}
     assert assistant_model.unanchored_order(paragraphs, sources, "第四位访客？") == {}
+
+
+def test_replay_calculates_membership_and_keeps_event_order_separate():
+    sources = {1: {}, 2: {}}
+    notes = assistant_model.checked_facts(
+        json.dumps(
+            [
+                {"text": "总数包含替补，原队员未上场", "refs": [1, 1], "total": 7, "exclude": 1},
+                {"text": "先留信再离开", "refs": [2]},
+            ]
+        ),
+        sources,
+    )
+    assert notes == [
+        {"text": "总数包含替补，原队员未上场", "refs": [1], "count": "7 - 1 = 6"},
+        {"text": "先留信再离开", "refs": [2]},
+    ]
+    for fields in ({"total": 3}, {"exclude": 0}, {"total": 2, "exclude": 3}):
+        data = [{"text": "不可用", "refs": [1], **fields}]
+        assert not assistant_model.checked_facts(json.dumps(data), sources)
+    with pytest.raises(ValueError):
+        assistant_model.checked_facts('[{"text":"来源无效","refs":[4]}]', sources)
+    with pytest.raises(ValueError):
+        assistant_model.checked_facts('[{"text":"错误类型","refs":[1],"total":true}]', sources)
+
+
+def test_truth_review_retries_original_draft_with_same_evidence(api, monkeypatch):
+    calls = []
+
+    async def model(client, settings, prompt, data, limit):
+        calls.append(prompt)
+        if prompt == assistant_model.REPLAY_FACTS:
+            assert set(data) == {"sources"}
+            yield '[{"text":"先下雨后拿伞","refs":[1,2]}]'
+        elif prompt == assistant_model.REPLAY:
+            assert data["facts"][0]["refs"] == [1, 2]
+            yield '[{"text":"小芸拿着绿伞。","refs":[2]}]'
+        elif prompt == assistant_model.REPLAY_CHECK:
+            assert data["facts"][0]["text"] == "先下雨后拿伞"
+            assert data["draft"][0]["text"] == "小芸拿着绿伞。"
+            if "retry" in data:
+                yield "YES"
+            else:
+                yield '[{"index":1,"text":"不可信修改","refs":[1]}]'
+        else:
+            assert prompt == assistant_model.RECHECK
+            yield "NO"
+
+    monkeypatch.setattr(assistant_model, "generate", model)
+    rows = events(api, **truth_access(api), question="全书复盘")
+    assert calls.count(assistant_model.REPLAY) == 1
+    assert calls.count(assistant_model.REPLAY_CHECK) == 2
+    assert rows[1]["text"] == "小芸拿着绿伞。"
+    assert "不可信修改" not in str(rows)
+
+
+def test_truth_discards_bad_fact_retries_interrupted_generation(api, monkeypatch):
+    async def model(client, settings, prompt, data, limit):
+        if prompt == assistant_model.REPLAY_FACTS:
+            yield '[{"text":"捏造的情节","refs":[999]}]'
+        elif prompt == assistant_model.REPLAY:
+            assert not data["facts"]
+            yield '[{"text":"中断草稿","refs":[1]}]'
+            raise ValueError("incomplete model response")
+        elif prompt == assistant_model.SUPPLEMENT:
+            assert not data["facts"]
+            yield '[{"text":"门外下雨。","refs":[1]}]'
+        else:
+            assert prompt == assistant_model.REPLAY_CHECK
+            assert not data["facts"]
+            yield "YES"
+
+    monkeypatch.setattr(assistant_model, "generate", model)
+    rows = events(api, **truth_access(api), question="全书复盘")
+    assert rows[1]["text"] == "门外下雨。"
+    assert not any(t in str(rows) for t in ("中断草稿", "捏造的情节"))
