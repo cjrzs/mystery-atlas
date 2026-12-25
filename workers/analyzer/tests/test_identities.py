@@ -210,3 +210,45 @@ def test_short_name_without_corroboration_and_ambiguous_title_remain_separate():
     assert len(project(chapters, 1, []).people) == 2
     later = project(chapters, 2, [])
     assert len(later.people) == 1 and later.reveal["小雨"] == 2
+
+
+def test_relative_in_role_overrules_model_even_without_a_family_edge():
+    chapters = [chapter(1, ("林森",), ("安娜",)), chapter(2, ("安娜·林森",))]
+    chapters[1].people[0].role = "林森的女儿，画家"
+    links = [
+        IdentityLink(
+            left=name,
+            right="安娜·林森",
+            kind="short",
+            reveal=2,
+            evidence=[quote(2, "安娜·林森来了")],
+        )
+        for name in ("林森", "安娜")
+    ]
+    for order in (links, links[::-1]):
+        cast = project(chapters, 2, order)
+        assert cast.resolve("安娜") == "安娜·林森"
+        assert cast.resolve("林森") == "林森"
+        assert len(cast.people) == 2
+
+
+def test_separate_given_name_and_surname_need_a_unique_full_name_anchor():
+    chapters = [chapter(1, ("克里斯·戴维斯", "克里斯"), ("克里斯",)), chapter(2, ("戴维斯",))]
+    link = IdentityLink(
+        left="戴维斯",
+        right="克里斯·戴维斯",
+        kind="short",
+        reveal=2,
+        evidence=[quote(2, "戴维斯到场")],
+    )
+    assert len(project(chapters, 2, []).people) == 2
+    assert len(project(chapters, 2, [link]).people) == 1
+    chapters.append(chapter(3, ("珍妮·戴维斯",)))
+    assert len(project(chapters, 3, [link]).people) == 3
+
+
+def test_equivalent_medical_titles_and_incompatible_shared_aliases():
+    chapters = [chapter(1, ("胡宁医生", "胡宁"), ("胡宁",)), chapter(2, ("胡宁大夫", "胡宁"))]
+    assert len(project(chapters, 2, []).people) == 1
+    chapters.append(chapter(3, ("胡宁警官", "胡宁")))
+    assert len(project(chapters, 3, []).people) == 4

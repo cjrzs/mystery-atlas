@@ -21,13 +21,16 @@ from .contracts import (
     RelationFinding,
 )
 
-VERSION = "1.0"
+VERSION = "1.1"
 _TITLE = re.compile(
     r"^(mr|mrs|ms|miss|dr|sir|lord|lady|madame|mademoiselle|monsieur|inspector|"
     r"professor|captain|colonel|master|detective|m|mme|mlle)\.?\s+(.+)$"
 )
 _SUFFIX = re.compile(
-    r"(先生|小姐|太太|夫人|女士|警官|警长|警部|刑警|探长|医师|医生|老师|教授|博士|律师|队长|主任|老爷|少爷)$"
+    r"(先生|小姐|太太|夫人|女士|警官|警长|警部|刑警|探长|医师|医生|大夫|老师|教授|博士|律师|队长|主任|老爷|少爷)$"
+)
+_KIN_ROLE = re.compile(
+    r"(?:的|之)(?:长|次|幼|小|大|亲生|继|养)?(?:儿子|女儿|子|女|父亲?|母亲?|妻子?|丈夫|夫|兄弟?|姐妹?|哥哥|弟弟|姐姐|妹妹)(?:$|[，、。；,;（(\s])"
 )
 _RELATIVE = re.compile(
     r".+(?:的|之)(?:父亲?|母亲?|儿子|子|女儿?|妻子?|丈夫|夫|兄弟?|姐妹?|哥哥|弟弟|姐姐|妹妹)$"
@@ -50,7 +53,8 @@ def _parts(name: str) -> tuple[str, str]:
         return m[1], m[2]
     suffix = _SUFFIX.search(name)
     if suffix:
-        return suffix[1], name[: suffix.start()]
+        title = "医生" if suffix[1] in {"医师", "大夫"} else suffix[1]
+        return title, name[: suffix.start()]
     return "", name
 
 
@@ -182,7 +186,22 @@ class Observations:
                     short, long = sorted((a, b), key=_rank)
                     self.variants[short].add(long)
 
-        self.ambiguous_names = {k for k, owners in self.aliases.items() if len(owners) > 1}
+        # A family relationship can be recorded only in the role, without a graph edge.
+        for person, rows in self.rows.items():
+            for _, finding in rows:
+                role = key(finding.role)
+                for match in _KIN_ROLE.finditer(role):
+                    prefix = role[: match.start()]
+                    for size in range(1, min(200, len(prefix)) + 1):
+                        relative = prefix[-size:]
+                        if relative != person and relative in self.rows:
+                            self.conflicts[person].add(relative)
+                            self.conflicts[relative].add(person)
+                            self.hard_conflicts[person].add(relative)
+                            self.hard_conflicts[relative].add(person)
+        self.ambiguous_names = {
+            k for k, owners in self.aliases.items() if len({_parts(o) for o in owners}) > 1
+        }
         for short, options in self.variants.items():
             if any(not _variant(a, b) for a, b in combinations(sorted(options), 2)):
                 self.ambiguous_names.add(short)
@@ -217,9 +236,15 @@ def project(chapters: list[ChapterAnalysis], horizon: int, links: list[IdentityL
         conflicts = obs.hard_conflicts if kind == "identity" else obs.conflicts
         if any(conflicts[member] & groups[y] for member in groups[x]):
             return
-        # A short form must never bridge two incompatible full names.
+        # Two independently supported short forms may be the given name and surname
+        # of a single explicit full name. Never use a short form to bridge full names.
         if kind == "short" and any(not _variant(i, j) for i in groups[x] for j in groups[y]):
-            return
+            parts = re.split(r"[\s·・]+", _parts(y)[1])
+            if len(parts) < 2 or any(
+                _parts(i)[1] not in (parts[0], parts[-1]) or not _variant(i, y)
+                for i in (groups[x] | groups[y]) - {y}
+            ):
+                return
         for member in groups.pop(x):
             reveal[member] = max(reveal[member], when, obs.rows[y][0][0])
             root[member] = y
