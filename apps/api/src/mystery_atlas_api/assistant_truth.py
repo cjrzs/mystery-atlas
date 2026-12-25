@@ -169,8 +169,13 @@ def build_replay(
             if remaining < SOURCE_BUDGET // 2:
                 break
             include(i)
-        for i in range(len(blocks), max(0, len(blocks) - 12), -1):
-            include(i)
+        ending_allowance = remaining // 2
+        for i in range(len(blocks), 0, -1):
+            if costs[i] > ending_allowance:
+                break
+            if i not in selected:
+                ending_allowance -= costs[i]
+                include(i)
         scores = {i: len(tokens(blocks[i - 1].text) & terms) + 2 * weight.get(i, 0) for i in costs}
         for i in heapq.nlargest(400, scores, key=scores.get):
             include(i)

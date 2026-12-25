@@ -125,7 +125,9 @@ class Search:
         if self.size <= 120:
             ids = range(self.size)
         else:
-            ids = set(range(max(0, self.size - 10), self.size))
+            # Keep a continuous ending, including the explanation after the reveal.
+            ids = set(range(max(0, self.size - 96), self.size))
+            ids.update(range(4))
             if hints:
                 with storage().connect() as db:
                     for i, ch, group in db.execute(
@@ -134,9 +136,12 @@ class Search:
                         )
                     ):
                         if any(q in p["text"] for q in hints[ch] for p in group):
-                            ids.add(i)
+                            ids.update((i - 1, i, i + 1))
         docs = self.fetch(ids)
-        return list(dict.fromkeys([*ranked, *(p for i in sorted(docs) for p in docs[i])]))
+        # Document order also preserves the order of overlapping windows within a block.
+        passages = dict.fromkeys(p for i in sorted(docs) for p in docs[i])
+        passages.update(dict.fromkeys(ranked))
+        return sorted(passages, key=lambda p: (p.chapter, p.block))
 
     def match(self, query, expanded, hints):
         pg = storage().dialect.name == "postgresql"

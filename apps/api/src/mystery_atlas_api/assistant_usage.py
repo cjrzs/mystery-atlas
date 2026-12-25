@@ -37,9 +37,9 @@ def plan(question: str, truth: bool) -> tuple[str, int, int]:
     if truth and re.search(
         r"复盘|全案|全过程|完整|全书|从头到尾|reconstruct|review", question, re.IGNORECASE
     ):
-        return "全书复盘", 22000, 65000
+        return "全书复盘", 52000, 120000
     if truth:
-        return "真相追问", 5600, 16000
+        return "真相追问", 30000, 72000
     if requests_quote(question):
         return "原句核对", 6500, 18000
     if DISCUSSION_RE.search(question):

@@ -270,3 +270,38 @@ def test_remote_retrieval_api_embeddings_rerank_and_fallbacks(tmp_path, monkeypa
     assert degraded and any("怀表" in p.text for p in degraded)
     engine.dispose()
 
+
+
+def test_truth_retains_ending_questions_and_renumbers_references_in_reading_order():
+    from dataclasses import asdict
+
+    material = [Passage(1, n, str(n) + "背景" * 100) for n in range(1, 120)]
+    material += [Passage(2, i, f"结局现场第{i}段") for i in range(1, 26)]
+    evidence = {
+        "sources": {i: asdict(p) for i, p in enumerate(material, 1)},
+        "analysis": [{"refs": [1, len(material)], "overview": "线索和结果"}],
+        "complete_text": True,
+    }
+    for full in (True, False):
+        query = fit("解释", [], 0, "prompt", 5000, material[:80], evidence, full=full)
+        assert query["full"] == full
+        assert not query["complete_text"]
+        sources = query["sources"]
+        assert [s["block"] for s in sources.values() if s["chapter"] == 2] == list(range(1, 26))
+        assert [sources[i] for i in query["analysis"][0]["refs"]] == [
+            asdict(material[0]), asdict(material[-1])
+        ]
+        assert usage.count(query) + 24 + usage.count("prompt") <= 5000
+    assert evidence["analysis"][0]["refs"] == [1, len(material)]
+
+
+def test_truth_index_preserves_continuous_ending_and_neighbors(monkeypatch):
+    search = hybrid.Search("book", 2, True, 250, None)
+    monkeypatch.setattr(
+        hybrid.Search, "fetch",
+        lambda self, ids: {i: [Passage(2, i + 1, str(i))] for i in ids},
+    )
+    ordered = search.with_evidence([Passage(2, 250, "249"), Passage(1, 1, "提问")], {})
+    assert ordered[0].chapter == 1
+    assert [p.block for p in ordered[-96:]] == list(range(155, 251))
+    assert len(ordered) == 101

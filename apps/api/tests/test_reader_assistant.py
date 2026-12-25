@@ -696,7 +696,7 @@ def test_truth_material_and_history_never_cross_into_normal_mode(api, monkeypatc
             assert settings.ai_reading_model == "truth-test"
             api.calls.append((prompt, data))
             if prompt == assistant_model.REPLAY:
-                yield '```json\n[{"section":"推理链","basis":"综合推断",'
+                yield '```json\n[{"basis":"综合推断",'
                 yield '"text":"复盘专有回答","refs":[2,3]}]\n```'
             else:
                 yield "YES"
@@ -780,37 +780,93 @@ def test_truth_report_binding_and_safe_original_text_fallback(api, monkeypatch, 
             yield "YES"
         else:
             assert data["analysis"] == [] and len(data["sources"]) == 3
-            yield '{"section":"追问","basis":"原文明示","text":"有雨","refs":[1]}'
+            yield '[{"basis":"原文明示","text":"有雨","refs":[1]}]'
 
     monkeypatch.setattr(assistant_model, "generate", model)
     assert events(api, **truth_access(api))[1]["report_used"] is False
 
 
-def test_replay_rechecks_missing_sections_and_ignores_fabricated_sources(api, monkeypatch):
+def test_replay_replaces_a_gap_in_place_and_rechecks_the_complete_story(api, monkeypatch):
     install_report(api)
+    calls = []
 
     async def model(client, settings, prompt, data, limit):
-        if prompt == assistant_model.REPLAY_CHECK:
-            yield "NO" if data["text"] == "无依据" else "YES"
-        elif prompt == assistant_model.REPLAY:
-            yield '{"section":"动机","basis":"综合推断","text":"伪造","refs":[999]}\n'
-            yield '{"section":"诡计还原","basis":"综合推断","text":"无依据","refs":[1]}\n'
-            yield '{"section":"案件真相","basis":"原文明示","text":"真相","refs":[3]}'
+        calls.append(prompt)
+        if prompt == assistant_model.REPLAY:
+            assert data["full"] and "requested_sections" not in data
+            yield '[{"text":"开头","refs":[1]},'
+            yield '{"text":"未完成的动作被当成事实","refs":[2]},{"text":"结尾","refs":[3]}]'
+        elif prompt == assistant_model.REPLAY_CHECK:
+            assert data["full"] and len(data["draft"]) == 3
+            assert data["question"] == "完整复盘全书"
+            yield '[{"index":2,"text":"计划被打断，解释了反常之处。","refs":[1,2,2]}]'
         else:
-            assert prompt == assistant_model.SUPPLEMENT
-            assert "案件真相" not in data["missing"]
-            for section in data["missing"]:
-                yield (
-                    json.dumps(
-                        {"section": section, "basis": "综合推断", "text": section, "refs": [1, 2]}
-                    )
-                    + "\n"
-                )
+            assert prompt == assistant_model.RECHECK
+            assert data["revised"] == [2]
+            assert data["draft"][1]["refs"] == [1, 2]
+            assert "未完成的动作被当成事实" not in str(data)
+            yield "YES"
 
     monkeypatch.setattr(assistant_model, "generate", model)
     rows = events(api, **truth_access(api), question="完整复盘全书")
-    assert {p["section"] for p in rows[1:-1]} == set(assistant_model.REVIEW_SECTIONS)
-    assert "无依据" not in str(rows) and "伪造" not in str(rows)
+    answer = [p for p in rows[1:-1] if not p.get("report_title")]
+    assert [p["text"] for p in answer] == ["开头", "计划被打断，解释了反常之处。", "结尾"]
+    assert all("section" not in p for p in answer)
+    assert len(calls) == 3
+    assert "未完成的动作被当成事实" not in str(rows)
+    assert any(p.get("report_title") for p in rows)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        '[{"text":"伪造","refs":[999]}]',
+        '[{"text":"伪造","refs":[1],"refs":[2]}]',
+        '[{"text":"伪造","refs":[1]},',
+        '[{"text":"伪造","refs":[true]}]',
+    ],
+)
+def test_replay_retries_invalid_draft_without_streaming_fragments(api, monkeypatch, bad):
+    async def model(client, settings, prompt, data, limit):
+        if prompt == assistant_model.REPLAY:
+            yield bad
+        elif prompt == assistant_model.SUPPLEMENT:
+            assert "伪造" not in str(data)
+            yield '[{"text":"有雨。","refs":[1]}]'
+        else:
+            assert prompt == assistant_model.REPLAY_CHECK
+            yield "YES"
+
+    monkeypatch.setattr(assistant_model, "generate", model)
+    rows = events(api, **truth_access(api), question="复盘全书")
+    assert rows[1]["text"] == "有雨。"
+    assert "伪造" not in str(rows)
+
+
+@pytest.mark.parametrize(
+    "verdict",
+    [
+        '[{"index":1,"text":"未获批准","refs":[1]}]',
+        '[{"index":3,"text":"未获批准","refs":[1]}]',
+        '[{"index":1,"text":"未获批准","refs":[999]}]',
+        '[]',
+        'YES with comments',
+    ],
+)
+def test_replay_never_streams_unapproved_edits_or_drafts(api, monkeypatch, verdict):
+    async def model(client, settings, prompt, data, limit):
+        if prompt in (assistant_model.REPLAY, assistant_model.SUPPLEMENT):
+            yield '[{"text":"草稿","refs":[1]}]'
+        elif prompt == assistant_model.REPLAY_CHECK:
+            yield verdict
+        else:
+            assert prompt == assistant_model.RECHECK
+            yield "NO"
+
+    monkeypatch.setattr(assistant_model, "generate", model)
+    rows = events(api, **truth_access(api), question="复盘全书")
+    assert [r["type"] for r in rows] == ["start", "error"]
+    assert "草稿" not in str(rows) and "未获批准" not in str(rows)
 
 
 def test_legacy_last_chapter_is_hidden_until_truth_confirmation(api):
@@ -968,3 +1024,24 @@ def test_query_expansion_length_truncation_does_not_abort_answer():
     items = asyncio.run(run())
     assert len(items) == 1 and items[0]["text"] == "他带了绿伞。"
 
+
+
+def test_pending_replay_cancellation_does_not_leave_a_model_task_running():
+    import asyncio
+
+    async def run():
+        stopped = asyncio.Event()
+
+        async def delayed():
+            try:
+                await asyncio.Event().wait()
+                yield {"text": "unreachable"}
+            finally:
+                stopped.set()
+
+        waiting = assistant.waiting_for_replay(delayed(), interval=0.005)
+        assert await anext(waiting) is None
+        await waiting.aclose()
+        assert stopped.is_set()
+
+    asyncio.run(run())

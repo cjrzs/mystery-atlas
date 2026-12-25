@@ -11,13 +11,23 @@ export function BookAssistant({ chat, title }: { chat: Assistant; title: string 
   const previousHeight = useRef(0);
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const latestTurn = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const node = log.current;
     if (!node) return;
     if (previousHeight.current) {
       node.scrollTop = node.scrollHeight - previousHeight.current;
       previousHeight.current = 0;
-    } else if (follow.current) node.scrollTop = node.scrollHeight;
+    } else if (follow.current) {
+      const last = chat.turns.at(-1);
+      const turn = latestTurn.current;
+      if (last?.truth_mode && last.parts.length && turn && !chat.error) {
+        // A verified replay arrives as a whole. Leave its opening in view.
+        node.scrollTop += turn.getBoundingClientRect().top - node.getBoundingClientRect().top - 12;
+      } else {
+        node.scrollTop = node.scrollHeight;
+      }
+    }
   }, [chat.turns, chat.error, history]);
 
   if (history) return <AssistantHistory chat={chat} close={() => { follow.current = true; setHistory(false); }} />;
@@ -68,8 +78,8 @@ export function BookAssistant({ chat, title }: { chat: Assistant; title: string 
                 className="block cursor-pointer rounded-xl bg-ink/[0.04] px-3 py-2 text-left hover:bg-ink/[0.08]">{q}</button>)}
           </div>
         )}
-        {chat.turns.map(turn =>
-          <div key={turn.id} className="space-y-3">
+        {chat.turns.map((turn, index) =>
+          <div key={turn.id} ref={index === chat.turns.length - 1 ? latestTurn : undefined} className="space-y-3">
             {turn.truth_mode ?
               <p className="text-center text-[11px] text-crimson">
                 全书真相{turn.parts[0]?.report_used === true ? " · 已结合整书分析" :
@@ -79,15 +89,7 @@ export function BookAssistant({ chat, title }: { chat: Assistant; title: string 
               <p className="text-center text-[11px] text-ink-subtle">提问时截至第 {turn.through_chapter} 章</p>}
             <p className="ml-auto w-fit max-w-[88%] rounded-2xl rounded-br-sm bg-teal-archive px-3 py-2 text-white">{turn.question}</p>
             {turn.parts.filter(part => !part.report_title).map((part, j) =>
-              <div key={j} className="space-y-1.5">
-                {part.section && (
-                  <div className="flex items-center justify-between gap-2 pt-1">
-                    <h3 className="text-sm font-semibold">{part.section}</h3>
-                    <span className="rounded-md bg-ink/[0.05] px-1.5 py-0.5 text-[11px] text-ink-muted">{part.basis}</span>
-                  </div>
-                )}
-                <p className="whitespace-pre-line">{part.text}</p>
-              </div>)}
+              <p key={j} className={turn.truth_mode ? "whitespace-pre-line leading-7" : "whitespace-pre-line"}>{part.text}</p>)}
             <AnswerSources parts={turn.parts.filter(part => !part.report_title)} onCite={chat.onCite} />
             {turn.truth_mode && turn.parts.some(part => part.report_title) && (
               <details className="border-t border-line/70 pt-2">
@@ -105,7 +107,7 @@ export function BookAssistant({ chat, title }: { chat: Assistant; title: string 
               </details>
             )}
           </div>)}
-        {chat.busy && <p role="status" className="animate-pulse text-xs text-ink-muted">正在思考…</p>}
+        {chat.busy && <p role="status" className="animate-pulse text-xs text-ink-muted">{chat.truthMode ? "正在梳理经过，核对推理和原文…" : "正在思考…"}</p>}
         {chat.error && <p role="alert" className="text-xs text-crimson">{chat.error}</p>}
       </div>
       <form className="flex items-end gap-2 border-t border-line/70 p-3"
@@ -136,10 +138,16 @@ export function BookAssistant({ chat, title }: { chat: Assistant; title: string 
 function AnswerSources({ parts, onCite }: { parts: AnswerPart[]; onCite: Assistant["onCite"] }) {
   // The reader opens the whole paragraph, even when several excerpts support the answer.
   const locations = new Map<string, Citation>();
+  const labels = new Map<string, Set<string>>();
   for (const part of parts) {
     for (const source of part.sources) {
       const key = `${source.chapter}:${source.block}`;
       if (!locations.has(key)) locations.set(key, source);
+      if (part.basis && !part.report_title) {
+        const group = labels.get(key) ?? new Set<string>();
+        group.add(part.basis);
+        labels.set(key, group);
+      }
     }
   }
   if (!locations.size) return null;
@@ -155,7 +163,9 @@ function AnswerSources({ parts, onCite }: { parts: AnswerPart[]; onCite: Assista
         {Array.from(locations, ([key, source]) => (
           <button type="button" key={key} onClick={() => onCite(source)}
             className="block w-full cursor-pointer rounded-md px-2 py-1.5 text-left hover:bg-teal-archive/10">
-            <span className="block text-[11px] font-medium text-teal-archive">第 {source.chapter} 章 · 第 {source.block} 段</span>
+            <span className="block text-[11px] font-medium text-teal-archive">第 {source.chapter} 章 · 第 {source.block} 段
+              {labels.has(key) && <span className="ml-2 text-ink-muted">{Array.from(labels.get(key) ?? []).join(" / ")}</span>}
+            </span>
             <span className="line-clamp-2 text-xs text-ink-muted">{source.text}</span>
           </button>
         ))}

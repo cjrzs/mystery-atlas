@@ -1,5 +1,6 @@
 """Edition-bound reader assistant with persistent, chapter-scoped history."""
 
+import asyncio
 import json
 import logging
 from datetime import UTC, datetime, timedelta
@@ -245,6 +246,27 @@ def event(kind: str, **payload) -> str:
     return json.dumps({"type": kind, **payload}, ensure_ascii=False) + "\n"
 
 
+async def waiting_for_replay(output, interval: float = 10):
+    """Keep the proxy alive without publishing unchecked drafts or a partial story."""
+
+    async def collect():
+        return [part async for part in output]
+
+    task = asyncio.create_task(collect())
+    try:
+        while not task.done():
+            done, _ = await asyncio.wait({task}, timeout=interval)
+            if not done:
+                yield None
+        for part in task.result():
+            yield part
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await output.aclose()
+
+
 @router.post("")
 def ask(
     question: Question,
@@ -265,7 +287,7 @@ def ask(
         raise HTTPException(409, "当前阅读范围还没有可引用的原文")
     if reading.truth_mode:
         report = completed_report(session, book)
-        output = replay(settings, question.question, history, blocks, report)
+        output = waiting_for_replay(replay(settings, question.question, history, blocks, report))
     else:
         summaries = (
             chapter_summaries(session, book, ceiling)
@@ -299,6 +321,9 @@ def ask(
         try:
             yield event("start", through_chapter=ceiling, truth_mode=reading.truth_mode)
             async for part in output:
+                if part is None and reading.truth_mode:
+                    yield "\n"  # Empty NDJSON lines carry no data and are ignored by the reader.
+                    continue
                 checked_parts([part], ceiling, reading.truth_mode)
                 replies.append(part)
                 yield event("delta", **part)
