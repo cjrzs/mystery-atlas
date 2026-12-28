@@ -27,7 +27,7 @@ class UserResponse(BaseModel):
 
 
 class ReaderPreferences(BaseModel):
-    font_size: int = Field(default=17, ge=14, le=22)
+    font_size: int = Field(default=17, ge=14, le=36)
     line_height: float = Field(default=1.9, ge=1.5, le=2.4)
     content_width: int = Field(default=720, ge=520, le=900)
     theme: Literal["light", "sepia", "dark"] = "sepia"

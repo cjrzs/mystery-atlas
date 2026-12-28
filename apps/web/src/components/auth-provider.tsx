@@ -140,7 +140,7 @@ export function AccountButton({ compact = false }: { compact?: boolean }) {
         href="/login"
         className={cn(
           "inline-flex items-center justify-center gap-1.5 rounded-full bg-teal-archive font-medium text-white transition-[background-color,transform] duration-200 hover:bg-teal-deep active:scale-[0.96]",
-          compact ? "h-8 px-3 text-xs" : "h-8 px-3.5 text-[13px]",
+          compact ? "h-8 shrink-0 whitespace-nowrap px-3 text-xs" : "h-8 px-3.5 text-[13px]",
         )}
       >
         <UserRound size={14} />

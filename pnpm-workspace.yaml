@@ -1,5 +1,7 @@
 packages:
   - "apps/*"
+  # Taro uses a separately locked React 18 toolchain; the Next app uses React 19.
+  - "!apps/miniapp"
   - "packages/*"
 
 allowBuilds:

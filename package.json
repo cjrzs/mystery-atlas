@@ -7,6 +7,10 @@
     "dev:local": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-local.ps1",
     "build": "pnpm --filter @mystery-atlas/web build",
     "lint": "pnpm --filter @mystery-atlas/web lint",
-    "typecheck": "pnpm --filter @mystery-atlas/web typecheck"
+    "typecheck": "pnpm --filter @mystery-atlas/web typecheck",
+    "mini:install": "npm --prefix apps/miniapp ci --legacy-peer-deps",
+    "mini:dev": "npm --prefix apps/miniapp run dev",
+    "mini:build": "npm --prefix apps/miniapp run build",
+    "mini:check": "npm --prefix apps/miniapp run typecheck && npm --prefix apps/miniapp test"
   }
 }

@@ -1,0 +1,28 @@
+/* Taro lazily injects host defaults after app CSS. A class-level reset keeps
+   defaults below our component classes, regardless of stylesheet load order. */
+:where(taro-button-core)[class] { width: auto; margin: 0; padding: 0; border: 0; border-radius: 0; font: inherit; line-height: 1.5; color: inherit; background: transparent; text-align: left; }
+:where(taro-button-core)[class]::after { border: 0; }
+:where(taro-button-core)[disabled]:not([disabled="false"]) { opacity: .4; }
+:where(taro-button-core)[disabled="false"] { opacity: 1; }
+.search-input .weui-input { height: 100%; }
+.form-field .weui-input { height: 100%; }
+.filter-scroll::-webkit-scrollbar { display: none; }
+.graph-controls taro-button-core[disabled]:not([disabled="false"]) { color: #89988f; opacity: 1; }
+.taro_router > .taro_page:has(.reading-text) {
+  overflow-x: hidden;
+  overscroll-behavior-x: none;
+}
+
+/* Keep the same line length when toggling the controls on wide screens. */
+@media (min-width: 441px) {
+  .app-shell.reader-shell.reading-text { max-width: none; border: 0; }
+  .reading-text .reader-heading,
+  .reading-text .reader-quick-nav,
+  .reading-text .reader-content,
+  .reading-text .reader-bottom,
+  .reading-text .immersive-toolbar {
+    max-width: 760px;
+    margin-inline: auto;
+    padding-inline: max(24px, env(safe-area-inset-left)) max(24px, env(safe-area-inset-right));
+  }
+}

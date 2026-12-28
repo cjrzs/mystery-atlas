@@ -1,0 +1,9 @@
+{
+  "description": "谜案经纬微信小程序",
+  "miniprogramRoot": "dist/weapp/",
+  "projectname": "mystery-atlas",
+  "appid": "touristappid",
+  "compileType": "miniprogram",
+  "setting": { "es6": true, "minified": true, "postcss": true, "urlCheck": true },
+  "condition": {}
+}

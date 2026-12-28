@@ -328,6 +328,14 @@ function ReaderWorkbench({
 
   const displayedChapter = citation?.chapter ?? readerChapterNumber;
 
+  const toggleReaderFocus = useCallback(() => {
+    setReaderOpen(true);
+    setMobilePane("reader");
+    setReaderTocOpen(false);
+    setReaderSettingsOpen(false);
+    setReaderFocused((prev) => !prev);
+  }, []);
+
   // 按需加载当前章节正文，并静默预加载前后相邻章节
   useEffect(() => {
     if (!readerBook || !readerPath) return;
@@ -817,7 +825,7 @@ function ReaderWorkbench({
 
   return (
     <main className="flex h-dvh flex-col overflow-hidden bg-paper">
-      <WorkbenchTopbar
+      {!readerFocused && <WorkbenchTopbar
         backHref={backHref}
         workTitle={workTitle}
         readerBook={readerBook}
@@ -828,7 +836,7 @@ function ReaderWorkbench({
         onChapterChange={handleChapterHorizonChange}
         onToggleTruthMode={handleToggleTruthMode}
         onOpenSearch={openSearch}
-      />
+      />}
 
       {/* 主工作区：桌面三栏拖拽 / 平板双栏+抽屉 / 手机底栏三视图 */}
       <div
@@ -866,10 +874,7 @@ function ReaderWorkbench({
               setReaderSettingsOpen((prev) => !prev);
               setReaderTocOpen(false);
             }}
-            onToggleFocus={() => {
-              setReaderOpen(true);
-              setReaderFocused((prev) => !prev);
-            }}
+            onToggleFocus={toggleReaderFocus}
             onCloseReader={() => setReaderOpen(false)}
             onPreferencesChange={setReaderPreferences}
             onMoveReader={moveReader}
@@ -1196,7 +1201,7 @@ function ReaderWorkbench({
       </div>
 
       {/* 手机端底部三标签切换栏 */}
-      <nav
+      {!readerFocused && <nav
         aria-label="移动端工作台切换"
         className="flex md:hidden h-14 shrink-0 items-center justify-around px-2 pb-[env(safe-area-inset-bottom)] material-bar shadow-[inset_0_0.5px_0_var(--material-border)]"
       >
@@ -1223,7 +1228,7 @@ function ReaderWorkbench({
             </button>
           );
         })}
-      </nav>
+      </nav>}
 
       <Dialog
         open={!!identityPrompt && identityPrompt === analysis?.job_id}

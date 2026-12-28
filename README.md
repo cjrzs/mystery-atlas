@@ -15,6 +15,7 @@
 ## 当前代码结构
 
 - `apps/web`：档案库、阅读工作台、账户、上传与维护界面。
+- `apps/miniapp`：微信小程序和 H5 阅读器，含档案浏览、沉浸阅读、人物线索和阅读进度。[启动与导入说明](apps/miniapp/README.md)
 - `apps/api`：FastAPI 账户、上传解析、作品版本、阅读记录、反馈和治理 API。
 - `workers/analyzer`：可执行的分层整书 AI 分析、证据复核与结构化落库模块。
 - `compose.yaml`：Web、API、分析 Worker、PostgreSQL、Redis 和 MinIO 的默认容器部署入口。

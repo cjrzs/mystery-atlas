@@ -221,6 +221,18 @@ test("reader preserves semantic blocks, themes, and focus preferences", async ()
   assert.match(readerStyles, /--reader-content-width/);
 });
 
+test("immersive reader supports touch, keyboard exit and larger fonts", async () => {
+  const panel = await source("apps/web/src/components/workbench/reader-panel.tsx");
+  const utils = await source("apps/web/src/components/workbench/utils.ts");
+  const styles = await source("apps/web/src/styles/reader.css");
+
+  assert.match(panel, /data-immersive=\{readingOnly\}/);
+  assert.match(panel, /event\.key === "Escape"/);
+  assert.match(panel, /max=\{MAX_READER_FONT_SIZE\}/);
+  assert.match(utils, /MAX_READER_FONT_SIZE = 36/);
+  assert.match(styles, /touch-action:\s*pan-y pinch-zoom/);
+});
+
 test("reader loads one chapter at a time and prefetches adjacent chapters", async () => {
   const workbench = await source("apps/web/src/components/workbench.tsx");
   const apiTypes = await source("apps/web/src/lib/api.ts");
@@ -230,11 +242,11 @@ test("reader loads one chapter at a time and prefetches adjacent chapters", asyn
   assert.match(workbench, /readerChapterCache/);
   assert.match(
     workbench,
-    /`\$\{readerPath\}\/chapters\/\$\{chapterNumber\}`/,
+    /`\$\{readerPath\}\/chapters\/\$\{chapterNumber\}\$\{params\}`/,
   );
   assert.match(workbench, /prefetchReaderChapter/);
-  assert.match(workbench, /readerChapterNumber - 1/);
-  assert.match(workbench, /readerChapterNumber \+ 1/);
+  assert.match(workbench, /displayedChapter - 1/);
+  assert.match(workbench, /displayedChapter \+ 1/);
 });
 
 test("reader layout divider resizes the reading area and remembers its ratio", async () => {

@@ -12,6 +12,7 @@ export type Selection = { type: "node" | "edge"; id: string };
 export type LoadState = "loading" | "ready" | "error";
 
 export const READER_PREFERENCES_KEY = "mystery-atlas:reader-preferences";
+export const MAX_READER_FONT_SIZE = 36;
 export const READER_PANEL_RATIO_KEY = "mystery-atlas:reader-panel-ratio";
 export const DEFAULT_READER_PANEL_RATIO = 0.32;
 export const MIN_READER_PANEL_WIDTH = 300;
@@ -55,7 +56,7 @@ export function normalizeReaderPreferences(value: unknown): ReaderPreferences {
 
   return {
     font_size: Math.round(
-      clamp(candidate.font_size, 14, 22, defaultReaderPreferences.font_size),
+      clamp(candidate.font_size, 14, MAX_READER_FONT_SIZE, defaultReaderPreferences.font_size),
     ),
     line_height: clamp(
       candidate.line_height,

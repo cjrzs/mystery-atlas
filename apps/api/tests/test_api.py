@@ -59,7 +59,7 @@ def test_register_login_and_session_cookie(client: TestClient) -> None:
     assert login.status_code == 200
 
     preferences = {
-        "font_size": 19,
+        "font_size": 36,
         "line_height": 2.1,
         "content_width": 780,
         "theme": "dark",
@@ -70,6 +70,9 @@ def test_register_login_and_session_cookie(client: TestClient) -> None:
     )
     assert updated.status_code == 200
     assert client.get("/api/v1/auth/reader-preferences").json() == preferences
+    assert client.patch(
+        "/api/v1/auth/reader-preferences", json={**preferences, "font_size": 37}
+    ).status_code == 422
 
 
 def test_upload_and_parse_txt(client: TestClient) -> None:

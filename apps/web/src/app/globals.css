@@ -384,7 +384,7 @@
   }
 }
 
-@media (min-width: 769px) and (max-width: 1180px) {
+@media (min-width: 768px) and (max-width: 1180px) {
   .workbench-layout.reader-open:not(.reader-focused) {
     grid-template-columns: minmax(320px, 44%) minmax(0, 1fr);
   }

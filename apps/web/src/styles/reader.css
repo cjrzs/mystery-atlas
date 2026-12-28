@@ -56,21 +56,76 @@
   }
 }
 
+.reader-surface[data-immersive="true"] :is(.reader-toolbar, .reader-chapter-nav, .reader-footer) {
+  display: none;
+}
+
+.reader-hint {
+  position: absolute;
+  bottom: calc(24px + env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: 20px;
+  padding: 9px 18px;
+  background: rgb(30 30 32 / 85%);
+  color: white;
+  font-size: 13px;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: dismiss-hint 250ms 2s forwards;
+}
+
+@keyframes dismiss-hint {
+  to { opacity: 0; visibility: hidden; }
+}
+
+.reader-surface[data-immersive="false"] .reader-hint {
+  visibility: hidden;
+}
+
+.reader-settings {
+  padding-inline: max(16px, (100% - 650px) / 2);
+}
+
+.reader-settings input {
+  width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 767px) {
+  .reader-toolbar > div:first-child span { display: none; }
+  .reader-toolbar button, .reader-chapter-nav button {
+    min-width: 42px;
+    min-height: 40px;
+  }
+  .reader-settings .apple-range { height: 28px; }
+}
+
+.reader-copy, .reader-toc-list {
+  overscroll-behavior-x: none;
+  touch-action: pan-y pinch-zoom;
+  overflow-x: hidden;
+}
+
 .reader-copy {
   font-family: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "STSong", Georgia, serif;
   color: var(--reader-ink);
   overflow-y: auto;
-  scroll-behavior: smooth;
+  min-height: 0;
+  overflow-wrap: anywhere;
+  padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right));
 }
 
-.reader-copy > * {
-  max-width: var(--reader-content-width, 720px);
+.reader-copy > :not(h1) {
+  max-width: var(--reader-content-width);
   width: 100%;
   margin-left: auto;
   margin-right: auto;
 }
 
 .reader-copy > h1 {
+  max-width: none;
+  width: 100%;
   margin: 0.4rem auto 2rem;
   font-family: var(--font-display);
   font-size: clamp(1.5rem, 2.2vw, 2rem);
@@ -80,8 +135,12 @@
   color: var(--reader-ink);
 }
 
+.reader-focused .reader-copy > h1 {
+  max-width: var(--reader-content-width);
+}
+
 .reader-copy p {
-  font-size: var(--reader-font-size, 17px);
+  font-size: var(--reader-font-size);
   line-height: var(--reader-line-height, 1.9);
   margin: 0 auto 0.95em;
   text-align: justify;
@@ -128,7 +187,7 @@
   font-size: calc(var(--reader-font-size) * 0.86);
   line-height: 1.65;
   white-space: pre-wrap;
-  overflow-x: auto;
+  overflow-wrap: anywhere;
 }
 
 .reader-copy .reader-divider {
