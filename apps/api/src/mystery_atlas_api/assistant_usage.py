@@ -3,6 +3,8 @@
 import json
 import re
 
+from .assistant_quantities import COUNT_QUESTION
+
 DISCUSSION_RE = re.compile(
     r"怎么看|你觉得|你认为|看法|怎么理解|如何理解|解读|什么意思|意味着|用意|作用|"
     r"感受|可疑|可信吗|可靠|合理吗|说得通|有道理|分析一下|写法|叙事|为什么|为何|"
@@ -34,6 +36,10 @@ def count(value) -> int:
 
 
 def plan(question: str, truth: bool) -> tuple[str, int, int]:
+    if COUNT_QUESTION.search(question) and not re.search(
+        r"复盘|全案|从头到尾|reconstruct|review", question, re.IGNORECASE
+    ):
+        return ("数量推导", 30000, 72000) if truth else ("数量推导", 6500, 18000)
     if truth and re.search(
         r"复盘|全案|全过程|完整|全书|从头到尾|reconstruct|review", question, re.IGNORECASE
     ):

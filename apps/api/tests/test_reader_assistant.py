@@ -1324,3 +1324,57 @@ def test_replay_never_applies_actor_arithmetic_to_another_population():
     for scope in ("", "victims", "unknown"):
         note = {"text": "人数", "scope": scope, "total": 7, "exclude": 1, "refs": [1]}
         assert assistant_model.checked_facts(json.dumps([note]), {1: {}}) == []
+
+
+def test_reading_quantity_never_uses_later_evidence_or_truth_history(api, monkeypatch):
+    async def model_call(_client, _settings, prompt, data, _limit):
+        assert not data["truth_mode"] and data["through_chapter"] == 1
+        assert "紫鹭" not in str(data)
+        assert all(p["chapter"] == 1 for p in data["sources"].values())
+        if prompt == assistant_model.quantities.EXTRACT:
+            yield '{"kind":"regroup","items":3,"unit":"张","subject":"纸","per":2,"size":2,"groups":4,"refs":[3]}'
+        else:
+            raise AssertionError("an unavailable citation must never reach the model")
+
+    monkeypatch.setattr(assistant_model, "generate", model_call)
+    rows = events(api, question="四组是怎么算出来的？")
+    assert [r["type"] for r in rows] == ["start", "delta", "done"]
+    assert rows[1]["sources"] == [] and "=" not in rows[1]["text"]
+
+
+def test_full_truth_retains_checked_calculation_through_review_and_hides_on_exit(api, monkeypatch):
+    with api.session_factory() as db:
+        book = db.scalar(select(BookImport).where(BookImport.work_id == "open"))
+        book.chapters = [
+            {"number":1, "text":"箱子里有信。"},
+            {"number":2, "text":"三张纸各剪成两段，错位拼接成四组。"},
+        ]
+        db.commit()
+
+    async def model_call(_client, _settings, prompt, data, _limit):
+        if prompt == assistant_model.quantities.EXTRACT:
+            assert data["truth_mode"] and data["full"]
+            yield '{"kind":"regroup","items":3,"unit":"张","subject":"纸","per":2,"size":2,"groups":4,"refs":[2]}'
+        elif prompt == assistant_model.quantities.PROOF:
+            assert "6 − 4 = 2" in str(data["answer"])
+            yield "YES"
+        elif prompt == assistant_model.REPLAY_FACTS:
+            yield "[]"
+        elif prompt == assistant_model.REPLAY:
+            assert "2 + 2 = 4" in str(data["calculation"])
+            yield '[{"text":"箱子里的纸是重新拼接过的。","refs":[2]}]'
+        else:
+            assert prompt == assistant_model.REPLAY_CHECK
+            assert data["draft"][0]["index"] == 1
+            yield "YES"
+
+    monkeypatch.setattr(assistant_model, "generate", model_call)
+    truth = truth_access(api)
+    rows = events(api, **truth, question="完整复盘全书")
+    assert rows[1]["text"] == "箱子里的纸是重新拼接过的。"
+    assert "3 × 2 = 6" in rows[2]["text"]
+    assert "2 × 2 + 2 = 6" in rows[-2]["text"]
+    assert all(p["sources"][0]["chapter"] == 2 for p in rows[1:-1])
+    saved = api.post("/assistant/history/open",json={**truth,"id":rows[-1]["id"]}).json()
+    assert "2 + 2 = 4" in str(saved)
+    assert api.post("/assistant/history/open",json=history_scope(id=rows[-1]["id"])).status_code == 404
