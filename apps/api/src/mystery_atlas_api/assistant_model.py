@@ -6,6 +6,7 @@ import logging
 import re
 from collections.abc import AsyncIterator
 from contextlib import aclosing
+from dataclasses import asdict
 from typing import Literal
 
 import httpx
@@ -21,6 +22,7 @@ from .assistant_context import (
     retrieve,
     sample_passages,
 )
+from .assistant_literal_counts import literal_count
 from .assistant_truth import build_replay, report_entries
 from .assistant_usage import count, plan, requests_quote
 from .config import Settings
@@ -121,6 +123,33 @@ async def complete(*args) -> str:
     return "".join([part async for part in generate(*args)]).strip()
 
 
+def explicit_quantity(question, blocks, ceiling, *, truth):
+    """Only narrow, directly stated relationships bypass semantic inference."""
+    if not quantities.COUNT_QUESTION.search(question):
+        return []
+    if isinstance(blocks, Search):
+        if blocks.truth != truth or blocks.size > 1000:
+            return []
+        docs = blocks.fetch(range(blocks.size))
+        passages = (p for i in sorted(docs) for p in docs[i])
+    else:
+        passages = iter(blocks)
+    sources = {
+        i: asdict(p)
+        for i, p in enumerate(passages, 1)
+        if p.chapter > 0 and (truth or p.chapter <= ceiling)
+    }
+    calculation = literal_count(question, sources)
+    if not calculation:
+        return []
+    try:
+        lines = quantities.explain(calculation)
+    except ValueError:
+        return []
+    refs = [sources[i] for i in calculation.refs]
+    return [{"text": line, "sources": refs} for line in lines]
+
+
 async def quantity_answer(client, settings, data, *, truth=False, full=False):
     """Only use the passages already selected for this edition and reading scope."""
     sources = data["sources"]
@@ -197,6 +226,13 @@ async def answer(
         httpx.AsyncClient(headers=headers, timeout=settings.ai_timeout_seconds) as client,
     ):
         _, limit, _ = plan(question, False)
+        explicit = await asyncio.to_thread(
+            explicit_quantity, question, blocks, ceiling, truth=False
+        )
+        if explicit:
+            for part in explicit:
+                yield part
+            return
         context = " ".join(t["question"] + " " + t["answer"][:200] for t in history[-2:])
         overview = is_overview_question(question)
         if overview:
@@ -821,6 +857,12 @@ async def replay(
     ):
         intent, limit, _ = plan(question, True)
         full = intent == "全书复盘"
+        if not full:
+            explicit = await asyncio.to_thread(explicit_quantity, question, blocks, 0, truth=True)
+            if explicit:
+                for part in explicit:
+                    yield {**part, "basis": "综合推断"}
+                return
         context = " ".join(t["question"] + " " + t["answer"][:200] for t in history[-2:])
         large = (
             blocks.size > 30

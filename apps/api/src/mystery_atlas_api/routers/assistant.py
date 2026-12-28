@@ -346,6 +346,14 @@ def ask(
             yield event("error", message="对话保存失败，请重新打开会话后重试")
         except (TimeoutError, httpx.TimeoutException):
             yield event("error", message="模型响应超时，请重试")
+        except httpx.HTTPStatusError as exc:
+            logger.warning("Reader model returned HTTP %s", exc.response.status_code)
+            message = (
+                "模型服务暂时无法计费，请联系管理员检查账户余额。"
+                if exc.response.status_code == 402
+                else "模型服务暂时不可用，请稍后重试"
+            )
+            yield event("error", message=message)
         except (httpx.HTTPError, ValueError, TypeError, AttributeError) as exc:
             logger.warning("Reader assistant failed (%s)", type(exc).__name__)
             yield event("error", message="模型响应异常，未能完成核对，请重试")
