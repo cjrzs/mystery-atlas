@@ -1,7 +1,8 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from mystery_atlas_analyzer.relations import RelationRecord, fold_relations
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from .analysis_errors import public_analysis_error
 
@@ -33,6 +34,12 @@ class ReaderPreferences(BaseModel):
     theme: Literal["light", "sepia", "dark"] = "sepia"
 
 
+class AnalysisEstimate(BaseModel):
+    prompt_tokens: int
+    completion_tokens: int
+    points: int | None = None
+
+
 class BookImportSummaryResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -53,6 +60,7 @@ class BookImportSummaryResponse(BaseModel):
     rights_confirmed: bool
     work_id: str | None
     edition_id: str | None
+    analysis_estimate: AnalysisEstimate | None = None
     chapter_count: int
     language: str | None = None
     parser_version: str | None = None
@@ -109,7 +117,12 @@ class WorkSummary(BaseModel):
     updated_at: datetime | None = None
 
 
-class FinalizeImportRequest(BaseModel):
+class AnalysisQuoteRequest(BaseModel):
+    quoted_points: int | None = Field(default=None, ge=0)
+    model_source: Literal["personal","platform"] | None = None
+
+
+class FinalizeImportRequest(AnalysisQuoteRequest):
     visibility: Literal["private", "public"]
     rights_confirmed: bool = False
 
@@ -279,6 +292,7 @@ class GraphEdge(BaseModel):
     status: Literal["confirmed", "inferred", "disputed"]
     first_chapter: int
     evidence: str
+    records: list[RelationRecord] = Field(default_factory=list)
 
 
 class GraphSnapshot(BaseModel):
@@ -286,6 +300,12 @@ class GraphSnapshot(BaseModel):
     through_chapter: int
     nodes: list[GraphNode]
     edges: list[GraphEdge]
+
+    @model_validator(mode="after")
+    def merge_visible_relationships(self):
+        names = {node.id: node.name for node in self.nodes}
+        self.edges = fold_relations(self.edges, self.through_chapter, names)
+        return self
 
 
 class WorkbenchTimelineEvent(BaseModel):

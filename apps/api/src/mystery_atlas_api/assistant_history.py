@@ -236,7 +236,7 @@ class Reading:
         }
         return (row.id, row.last_position), history, recent
 
-    def save(self, bind: Engine, expected: tuple[str, int] | None, question: str, parts: list):
+    def save(self, bind: Engine, expected: tuple[str, int] | None, question: str, parts: list, billing_id=None):
         # Persist the entire verified exchange atomically. An old stream cannot revive a
         # deleted conversation or silently append after another tab changed its context.
         with Session(bind, expire_on_commit=False) as db, db.begin():
@@ -274,7 +274,9 @@ class Reading:
             )
             db.add(turn)
             db.flush()
-            return {"conversation": self.cursor(row, turn), "id": row.id, "turn_id": turn.id}
+            from mystery_atlas_analyzer.points import settle
+            charge=settle(db,billing_id,True)
+            return {"conversation": self.cursor(row, turn), "id": row.id, "turn_id": turn.id, "points":charge}
 
     def remove(self, db: Session, conversation_id: str) -> None:
         row = self.conversation(db, conversation_id, lock=True)

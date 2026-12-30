@@ -22,6 +22,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { fmt, changed } from "./point-balance";
 import { useAuth } from "@/components/auth-provider";
 import {
   CharacterGraph,
@@ -149,6 +150,7 @@ function ReaderWorkbench({
   const [identityPrompt, setIdentityPrompt] = useState<string | null>(null);
   const [identitySubmitting, setIdentitySubmitting] = useState(false);
   const pendingIdentity = useRef<string | null>(null);
+  const [retryQuote,setRetryQuote]=useState<{id:string;model_source:"platform"|"personal";quoted_points:number;available:number}|null>(null);
   const [retryingAnalysis, setRetryingAnalysis] = useState(false);
 
   const analysisWorkId = useRef<string | null>(null);
@@ -786,20 +788,25 @@ function ReaderWorkbench({
     }
   };
 
-  const retryAnalysis = async () => {
+  const retryAnalysis = async (confirmed=false) => {
     if (!analysis?.job_id || !analysis.can_manage_retry) return;
     setRetryingAnalysis(true);
     try {
+      if (!confirmed || retryQuote?.id!==analysis.job_id) {
+        const quote=await apiRequest<NonNullable<typeof retryQuote>>(`/analysis-jobs/${analysis.job_id}/quote`);
+        setRetryQuote({...quote,id:analysis.job_id});
+        return;
+      }
       await apiRequest(`/analysis-jobs/${analysis.job_id}/retry`, {
-        method: "POST",
+        method:"POST",body:JSON.stringify({quoted_points:retryQuote.quoted_points,model_source:retryQuote.model_source})
       });
+      changed();
+      setRetryQuote(null);
       setAnalysisRefresh((current) => current + 1);
       toast.push("已重新启动结构化分析任务", "success");
     } catch (caught) {
-      setAnalysisError(
-        caught instanceof Error ? caught.message : "无法重新启动分析任务",
-      );
-      setAnalysisState("error");
+      setRetryQuote(null);
+      notify(caught instanceof Error ? caught.message : "无法重新启动分析任务","error");
     } finally {
       setRetryingAnalysis(false);
     }
@@ -1230,6 +1237,16 @@ function ReaderWorkbench({
         })}
       </nav>}
 
+      <Dialog open={!!retryQuote && retryQuote.id===analysis?.job_id} onClose={()=>setRetryQuote(null)} title="确认重新分析">
+        {retryQuote&&<div className="space-y-4 p-5 text-sm">
+          {retryQuote.model_source==="personal"?"本次使用个人密钥，平台扣 0 点，模型费用由服务商收取。":
+           <p>可用 {fmt(retryQuote.available)} 点，最多冻结 {fmt(retryQuote.quoted_points)} 点。只结算本轮新增用量，失败全额解冻。</p>}
+          {retryQuote.quoted_points>retryQuote.available?
+           <a className="block text-teal-archive" href="/points">还差 {fmt(retryQuote.quoted_points-retryQuote.available)} 点，去兑换或配置个人密钥 ›</a>:
+           <Button variant="primary" disabled={retryingAnalysis} onClick={()=>void retryAnalysis(true)}>确认重试</Button>}
+        </div>}
+      </Dialog>
+
       <Dialog
         open={!!identityPrompt && identityPrompt === analysis?.job_id}
         onClose={() => setIdentityPrompt(null)}
@@ -1238,7 +1255,7 @@ function ReaderWorkbench({
       >
         <div className="px-5 py-4">
           <p className="text-[13px] leading-relaxed text-ink-muted">
-            有疑问的称呼会连同相关描述和引文交给已配置的 AI 复核，可能产生少量费用。无需重新分析整本书，整理期间可以继续阅读。
+            有疑问的称呼会连同相关描述和引文交给已配置的 AI 复核，使用平台模型时最多扣 30 点，使用个人密钥时平台扣 0 点。整理期间可以继续阅读。
           </p>
           <div className="mt-5 flex justify-end gap-2">
             <Button size="sm" onClick={() => setIdentityPrompt(null)}>取消</Button>

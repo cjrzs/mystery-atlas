@@ -1,11 +1,13 @@
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass
 from typing import Any
 from urllib.request import Request, urlopen
 
-from mystery_atlas_analyzer.deepseek import options
+from mystery_atlas_analyzer.book_budget import METADATA_INPUT, METADATA_OUTPUT, OVERHEAD
+from mystery_atlas_analyzer.deepseek import options, usage_record
 
 from .config import Settings, get_settings
 from .parsers import ParsedBook
@@ -76,6 +78,7 @@ def ai_request_payload(
         ]
     body: dict[str, Any] = {
         "model": settings.ai_reading_model,
+        "max_tokens": METADATA_OUTPUT,
         "messages": [
             {"role": "system", "content": "只输出符合要求的 JSON 对象。"},
             {"role": "user", "content": user_content},
@@ -92,24 +95,53 @@ def call_metadata_model(
     settings: Settings,
     *,
     include_cover: bool,
+    meter=None,
 ) -> dict[str, Any]:
-    headers = {"Content-Type": "application/json"}
+    headers = {
+        "Content-Type": "application/json",
+        "User-Agent": "mystery-atlas/1.0",
+    }
     if settings.ai_api_key:
         headers["Authorization"] = f"Bearer {settings.ai_api_key}"
+    body = ai_request_payload(parsed, current, settings, include_cover=include_cover)
+    # Inline base64 is decoded as an image. Flash bills at most 1,024 tokens per cover.
+    image = parsed.cover_data_url if include_cover else None
+    input_bound = len(body) + OVERHEAD
+    if image and image.isascii():
+        input_bound += 1024 - len(image)
+    if input_bound > METADATA_INPUT:
+        raise ValueError("书籍信息超出单次请求预算")
     request = Request(
         f"{settings.ai_base_url.rstrip('/')}/chat/completions",
-        data=ai_request_payload(parsed, current, settings, include_cover=include_cover),
+        data=body,
         headers=headers,
         method="POST",
     )
+    if meter:
+        meter.check()
+    started = time.time()
     with urlopen(request, timeout=settings.ai_timeout_seconds) as response:
         payload = json.loads(response.read())
+    if meter:
+        meter.add(
+            usage_record(
+                settings.ai_base_url,
+                "metadata",
+                settings.ai_reading_model,
+                "disabled",
+                payload.get("usage") or {},
+                0,
+                started,
+            )
+        )
     return clean_json_response(payload["choices"][0]["message"]["content"])
 
 
 def suggest_book_metadata(
     parsed: ParsedBook,
     settings: Settings | None = None,
+    *,
+    meter=None,
 ) -> BookMetadata:
     current_settings = settings or get_settings()
     fallback = fallback_metadata(parsed)
@@ -126,6 +158,7 @@ def suggest_book_metadata(
             fallback,
             current_settings,
             include_cover=bool(parsed.cover_data_url),
+            meter=meter,
         )
     except (KeyError, IndexError, TypeError, ValueError, OSError) as exc:
         if parsed.cover_data_url:
@@ -135,6 +168,7 @@ def suggest_book_metadata(
                     fallback,
                     current_settings,
                     include_cover=False,
+                    meter=meter,
                 )
             except (KeyError, IndexError, TypeError, ValueError, OSError) as retry_exc:
                 logger.info("AI metadata extraction unavailable: %s", retry_exc)

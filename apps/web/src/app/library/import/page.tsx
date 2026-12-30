@@ -26,6 +26,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { useBalance, BookQuote, canPay, fmt, total, type Balance } from "@/components/point-balance";
 import { AppHeader } from "@/components/app-header";
 import { useAuth } from "@/components/auth-provider";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
@@ -86,6 +87,7 @@ function importBadgeTone(item: BookImportSummary): BadgeTone {
 
 export default function ImportPage() {
   const { user, loading } = useAuth();
+  const {balance,reload,error:balanceError} = useBalance(user?.id);
   const toast = useToast();
   const fileInput = useRef<HTMLInputElement>(null);
   const refreshGeneration = useRef(0);
@@ -164,9 +166,10 @@ export default function ImportPage() {
   const handleImportChanged = useCallback(
     (updated: BookImportSummary) => {
       applyImport(updated);
+      void reload();
       void refreshImports();
     },
-    [applyImport, refreshImports],
+    [applyImport, refreshImports, reload],
   );
 
   const chooseFile = (file?: File) => {
@@ -283,7 +286,7 @@ export default function ImportPage() {
               <div>
                 <h2 className="text-[15px] font-semibold text-ink">上传新书</h2>
                 <p className="text-xs text-ink-muted">
-                  支持 EPUB / TXT / 文本型 PDF，单文件最大 50 MB
+                  支持 EPUB / TXT / 文本型 PDF
                 </p>
               </div>
             </div>
@@ -318,7 +321,7 @@ export default function ImportPage() {
                 拖入小说文件
               </strong>
               <span className="mt-1 text-xs text-ink-muted">
-                系统会结合封面、序章或目录预解析书籍信息
+                上传后可查看整书报价与点数余额
               </span>
               <Button
                 variant="secondary"
@@ -331,6 +334,9 @@ export default function ImportPage() {
               </Button>
             </div>
 
+            <Link href="/points" className="flex justify-between items-center bg-teal-soft text-teal-deep p-3 rounded-xl text-sm">
+             <span>{balance?balance.verified?balance.personal?"个人密钥 · 平台扣 0 点":"可用 "+fmt(total(balance))+" 点":"请验证邮箱领取本月点数":balanceError||"读取余额中…"}</span><b>点数与模型 ›</b>
+            </Link>
             {selectedFile && (
               <div className="flex items-center gap-3 rounded-xl px-3.5 py-2.5 bg-teal-soft">
                 <FileText size={18} className="shrink-0 text-teal-archive" />
@@ -368,7 +374,7 @@ export default function ImportPage() {
               variant="primary"
               size="lg"
               className="w-full"
-              disabled={!selectedFile || uploading}
+              disabled={!selectedFile || uploading || !balance?.verified}
               onClick={() => void upload()}
             >
               {uploading ? (
@@ -407,6 +413,7 @@ export default function ImportPage() {
                   <ImportRecord
                     key={`${item.id}:${item.stage}`}
                     item={item}
+                    balance={balance}
                     onChanged={handleImportChanged}
                   />
                 ))}
@@ -420,10 +427,12 @@ export default function ImportPage() {
 }
 
 function ImportRecord({
+  balance,
   item,
   onChanged,
 }: {
   item: BookImportSummary;
+  balance: Balance|null;
   onChanged: (updated: BookImportSummary) => void;
 }) {
   const toast = useToast();
@@ -555,6 +564,8 @@ function ImportRecord({
           method: "POST",
           body: JSON.stringify({
             visibility,
+            quoted_points: balance?.personal?0:item.analysis_estimate?.points,
+            model_source: balance?.personal?"personal":"platform",
             rights_confirmed: visibility === "public",
           }),
         },
@@ -621,6 +632,7 @@ function ImportRecord({
         </p>
       )}
 
+      {awaiting && balance && <BookQuote balance={balance} points={item.analysis_estimate?.points} estimated={item.analysis_estimate??undefined}/>}
       {/* 按需加载低置信度章节结构复核 */}
       {item.structure_requires_review && (
         <div className="rounded-xl p-4 space-y-3 bg-amber-soft">
@@ -901,7 +913,7 @@ function ImportRecord({
 
           <Button
             variant="primary"
-            disabled={!visibility || saving}
+            disabled={!visibility || saving || !canPay(balance,item.analysis_estimate?.points)}
             onClick={() => void finalize()}
           >
             {saving ? (

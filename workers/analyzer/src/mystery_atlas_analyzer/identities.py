@@ -20,6 +20,7 @@ from .contracts import (
     PersonFinding,
     RelationFinding,
 )
+from .relations import ProjectedRelation, fold_relations
 
 VERSION = "1.1"
 _TITLE = re.compile(
@@ -118,7 +119,7 @@ def _rank(name: str) -> tuple:
 class Cast:
     people: dict[str, PersonFinding]
     names: dict[str, str]
-    relations: list[RelationFinding]
+    relations: list[ProjectedRelation]
     first: dict[str, int]
     reveal: dict[str, int]
     blocked: set[str]
@@ -340,17 +341,23 @@ def project(chapters: list[ChapterAnalysis], horizon: int, links: list[IdentityL
             return next(iter(options))
         return None
 
-    relations = {}
+    relations = []
     for n, r in obs.relations:
         a, b = endpoint(r.source, n, r.citations), endpoint(r.target, n, r.citations)
         if not a or not b or a == b:
             continue
-        signature = (a, b, key(r.kind), key(r.label))
-        if signature not in relations:
-            relations[signature] = r.model_copy(
-                update={"source": a, "target": b, "first_chapter": n}
+        relations.append(
+            ProjectedRelation(
+                source=a,
+                target=b,
+                first_chapter=n,
+                label=r.label,
+                kind=r.kind,
+                status=r.status,
+                citations=r.citations,
             )
-    return Cast(people, names, list(relations.values()), obs.first, reveal, blocked)
+        )
+    return Cast(people, names, fold_relations(relations, horizon), obs.first, reveal, blocked)
 
 
 class Verdict(BaseModel):

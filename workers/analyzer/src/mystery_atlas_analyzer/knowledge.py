@@ -13,6 +13,7 @@ from .clues import (
 from .contracts import CLUE_CATEGORY_LABELS, BookAnalysis
 from .identities import key as name_key
 from .identities import project
+from .relations import RelationRecord
 
 
 class GraphQuote(BaseModel):
@@ -52,6 +53,7 @@ class KnowledgeEdge(BaseModel):
     status: Literal["confirmed", "inferred", "disputed"]
     first_chapter: int
     evidence: str
+    records: list[RelationRecord] = Field(default_factory=list)
 
 
 class KnowledgeGraph(BaseModel):
@@ -72,7 +74,10 @@ class KnowledgeGraph(BaseModel):
         ):
             raise ValueError("node outside chapter horizon")
         if any(
-            e.source not in ids or e.target not in ids or e.first_chapter > self.through_chapter
+            e.source not in ids
+            or e.target not in ids
+            or e.first_chapter > self.through_chapter
+            or any(r.chapter > self.through_chapter for r in e.records)
             for e in self.edges
         ):
             raise ValueError("invalid graph edge")
@@ -139,7 +144,7 @@ def knowledge_graph(slug: str, horizon: int, report: BookAnalysis) -> KnowledgeG
             if c.verified and c.chapter <= ceiling
         ]
 
-    def link(source, target, label, kind, status, chapter, refs):
+    def link(source, target, label, kind, status, chapter, refs, records=()):
         if source not in nodes or target not in nodes or source == target:
             return
         key = uid(source, target, label, kind)
@@ -152,6 +157,7 @@ def knowledge_graph(slug: str, horizon: int, report: BookAnalysis) -> KnowledgeG
             status=status if status in ("confirmed", "inferred") else "disputed",
             first_chapter=max(chapter, nodes[source].first_chapter, nodes[target].first_chapter),
             evidence=refs[0].excerpt if refs else "",
+            records=list(records),
         )
 
     def person_id(name):
@@ -254,7 +260,7 @@ def knowledge_graph(slug: str, horizon: int, report: BookAnalysis) -> KnowledgeG
         return quote_id
 
     for rel in cast.relations:
-        refs = quotes(rel.citations, rel.first_chapter)
+        refs = quotes(rel.citations, horizon)
         link(
             person_id(rel.source),
             person_id(rel.target),
@@ -263,6 +269,7 @@ def knowledge_graph(slug: str, horizon: int, report: BookAnalysis) -> KnowledgeG
             rel.status if refs else "inferred",
             rel.first_chapter,
             refs,
+            rel.records,
         )
 
     for ch in visible:

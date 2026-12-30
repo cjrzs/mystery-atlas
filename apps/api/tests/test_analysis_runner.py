@@ -21,6 +21,7 @@ from mystery_atlas_analyzer.contracts import (
     SourceCitation,
 )
 from mystery_atlas_analyzer.model_adapters import ModelResponseError, StaticModelAdapter
+from mystery_atlas_analyzer.recovery import HEARTBEAT_EXPIRED, claim_queued, reserve_recoveries
 from mystery_atlas_analyzer.repository import SQLAlchemyAnalysisRepository
 from mystery_atlas_analyzer.runner import run_analysis_job
 from mystery_atlas_analyzer.settings import AnalyzerSettings
@@ -391,7 +392,7 @@ def test_repository_heartbeat_is_best_effort_before_heartbeat_migration(
     assert updated_at is not None
 
 
-def test_stale_running_jobs_become_failed_without_losing_their_stage(
+def test_stale_running_jobs_are_requeued_once_without_losing_their_stage(
     resumable_job: tuple[object, str, str, str],
 ) -> None:
     engine, _, job_id, _ = resumable_job
@@ -402,6 +403,8 @@ def test_stale_running_jobs_become_failed_without_losing_their_stage(
         stale.status = "running"
         stale.stage = "book_synthesis"
         stale.progress = 70
+        stale.result_summary = {"checkpoint": {"calls": [{"model": "old"}]}}
+        stale.current_call_id = "expired"
         stale.heartbeat_at = now - timedelta(minutes=6)
         fresh = AnalysisJob(
             work_id=stale.work_id,
@@ -416,25 +419,19 @@ def test_stale_running_jobs_become_failed_without_losing_their_stage(
         session.commit()
         fresh_id = fresh.id
 
-    assert hasattr(analysis_dispatch, "mark_stale_running_analyses")
-    with Session(engine) as session:
-        recovered = analysis_dispatch.mark_stale_running_analyses(
-            session,
-            now=now,
-            stale_after_seconds=300,
-        )
-        session.commit()
-
-    assert recovered == 1
+    assert reserve_recoveries(engine, now=now) == [job_id]
+    assert reserve_recoveries(engine, now=now, worker_start=True) == []
     with Session(engine) as session:
         stale = session.get(AnalysisJob, job_id)
         fresh = session.get(AnalysisJob, fresh_id)
         assert stale is not None
         assert fresh is not None
-        assert stale.status == "failed"
+        assert stale.status == "queued"
         assert stale.stage == "book_synthesis"
         assert stale.progress == 70
-        assert "heartbeat" in (stale.error or "")
+        assert stale.error is None
+        assert stale.heartbeat_at is None and stale.current_call_id is None
+        assert stale.result_summary == {"checkpoint": {"calls": [{"model": "old"}]}}
         assert fresh.status == "running"
 
 
@@ -701,3 +698,151 @@ def test_runner_persists_a_complete_analysis(local_tmp_path: Path) -> None:
         ) == 0
     repository.engine.dispose()
     engine.dispose()
+
+
+def test_recover_only_orphaned_heartbeat_failures_and_repair_lost_publish(resumable_job):
+    engine, url, job_id, _ = resumable_job
+    now = datetime.now(UTC)
+    with Session(engine) as session:
+        job = session.get(AnalysisJob, job_id)
+        job.status = "failed"
+        job.error = HEARTBEAT_EXPIRED
+        job.result_summary = {"checkpoint": {"parts": []}}
+        session.commit()
+    assert reserve_recoveries(engine, now=now) == [job_id]
+    assert reserve_recoveries(engine, now=now + timedelta(minutes=1)) == []
+    assert reserve_recoveries(engine, now=now + timedelta(minutes=6)) == [job_id]
+    with claim_queued(url, job_id) as claimed:
+        assert claimed
+        with claim_queued(url, job_id) as duplicate:
+            assert not duplicate
+    with Session(engine) as session:
+        job = session.get(AnalysisJob, job_id)
+        for status, error in [
+            ("failed", "HTTP 403"),
+            ("failed", "model output invalid"),
+            ("completed", None),
+            ("waiting_structure_review", None),
+        ]:
+            job.status = status
+            job.error = error
+            session.commit()
+            assert reserve_recoveries(engine, worker_start=True, include_waiting=True) == []
+            with claim_queued(url, job_id) as duplicate:
+                assert not duplicate
+
+
+def test_recovery_excludes_old_jobs_with_newer_attempt(resumable_job):
+    engine, _, job_id, _ = resumable_job
+    with Session(engine) as session:
+        old = session.get(AnalysisJob, job_id)
+        old.status = "failed"
+        old.error = HEARTBEAT_EXPIRED
+        session.add(AnalysisJob(
+            work_id=old.work_id, edition_id=old.edition_id, track=old.track,
+            status="completed", stage="ready", created_at=datetime.now(UTC) + timedelta(seconds=1),
+        ))
+        session.commit()
+    assert reserve_recoveries(engine, worker_start=True) == []
+
+
+def test_api_and_worker_start_republish_lost_queue_only_once(resumable_job):
+    engine, _, job_id, _ = resumable_job
+    assert reserve_recoveries(engine, include_waiting=True) == [job_id]
+    assert reserve_recoveries(engine, worker_start=True) == []
+    assert reserve_recoveries(engine, include_waiting=True) == []
+
+
+def test_error_before_runner_does_not_create_an_infinite_recovery_loop(resumable_job):
+    engine, url, job_id, _ = resumable_job
+    with pytest.raises(ValueError, match="invalid checkpoint"):
+        with claim_queued(url, job_id) as claimed:
+            assert claimed
+            raise ValueError("invalid checkpoint")
+    with Session(engine) as session:
+        assert session.get(AnalysisJob, job_id).status == "failed"
+    assert reserve_recoveries(engine, worker_start=True) == []
+
+
+def test_incremental_checkpoint_round_trip_and_missing_row(resumable_job):
+    from mystery_atlas_analyzer.contracts import ChapterWorkCheckpoint
+
+    from mystery_atlas_api.analysis_retry import can_retry_from_checkpoint
+    from mystery_atlas_api.models import AnalysisCheckpointItem
+
+    engine, _, job_id, excerpt = resumable_job
+    repo = SQLAlchemyAnalysisRepository(engine=engine)
+    ch, part, _, _ = resumable_outputs(excerpt)
+    cp = AnalysisCheckpoint(
+        chapters=[ch.model_copy(update={"chapter_number": n}) for n in range(1, 129)],
+        engine_key="source-v1:example",
+        chapter_work={"129": ChapterWorkCheckpoint(source_fingerprint="x")},
+        part_batches={"a": part},
+        calls=[{"model":"a"}],
+    )
+    repo.save_checkpoint(job_id, cp)
+    changed = cp.model_copy(update={
+        "chapter_work": {}, "part_batches":{"a":part, "b":part},
+        "calls":[*cp.calls, {"model":"b"}],
+        "claim_merge_batches": {"new":ClaimMergeResult()},
+        "part_splits":{"previous"}, "elapsed_ms":10,
+    })
+    repo.save_checkpoint(job_id, changed)
+    assert SQLAlchemyAnalysisRepository(engine=engine).load_job(job_id).checkpoint == changed
+    with Session(engine) as session:
+        job=session.get(AnalysisJob,job_id)
+        assert job.result_summary["checkpoint"]["item_counts"]["chapters"] == 128
+        job.status="failed"
+        job.stage="full_book_reconciliation"
+        assert can_retry_from_checkpoint(job)
+        row=session.get(AnalysisCheckpointItem,(job_id,"chapters","2"))
+        session.delete(row)
+        session.commit()
+    with pytest.raises(ValueError,match="缺失"):
+        repo.load_job(job_id)
+
+
+def test_job_reservation_survives_reload_and_expired_personal_key_stops_before_network(resumable_job,monkeypatch):
+    from mystery_atlas_analyzer.points import reserve,wallet,Meter,PointEntry
+    from mystery_atlas_analyzer.book_budget import BudgetError
+    engine,url,job_id,_=resumable_job
+    with Session(engine) as db,db.begin():
+        w=wallet(db,"one",verified=True)
+        w.secret="sealed"
+        w.personal=True
+        w.key_version="original"
+        token=reserve(db,w,"book","试读",700,reference=job_id)
+    Meter(engine,token).add({"prompt_tokens":2000,"completion_tokens":0,"estimated_cny":.004})
+    with Session(engine) as db,db.begin():
+        w=wallet(db,"one")
+        assert w.free==3000
+        w.personal=False
+        assert db.get(PointEntry,token).units==100000
+    monkeypatch.setattr("mystery_atlas_analyzer.model_adapters.urlopen",
+                        lambda *_a, **_k: pytest.fail("unexpected model request"))
+    with pytest.raises(BudgetError,match="密钥"):
+        run_analysis_job(job_id,settings=settings(url))
+    with Session(engine) as db:
+        assert db.get(PointEntry,token).state=="released"
+        assert db.get(AnalysisJob,job_id).status=="failed"
+
+
+def test_runner_settles_with_persisted_report(resumable_job):
+    from mystery_atlas_analyzer.points import reserve,wallet,Meter,PointEntry
+    from mystery_atlas_analyzer.model_adapters import StaticModelAdapter
+    engine,url,job_id,excerpt=resumable_job
+    with Session(engine) as db,db.begin():
+        token=reserve(db,wallet(db,"one",verified=True),"book","试读",400,reference=job_id)
+    meter=Meter(engine,token)
+    for _ in range(2):
+        meter.add({"prompt_tokens":1000,"completion_tokens":0,"estimated_cny":.002})
+    chapter,part,synthesis,_=resumable_outputs(excerpt)
+    with Session(engine) as db,db.begin():
+        job=db.get(AnalysisJob,job_id)
+        job.result_summary={"checkpoint":AnalysisCheckpoint(chapters=[chapter],parts=[part]).model_dump(mode="json")}
+    adapter=StaticModelAdapter({"book_claim_merge":ClaimMergeResult(),"book_editorial":BookEditorial(
+        overview=synthesis.overview),"book_claim_audit":ClaimAuditResult()})
+    run_analysis_job(job_id,settings=settings(url),adapter=adapter)
+    with Session(engine) as db:
+        assert db.get(PointEntry,token).charged==1
+        assert wallet(db,"one").free==2999

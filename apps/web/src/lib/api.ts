@@ -27,6 +27,11 @@ export type BookImport = {
   work_id: string | null;
   edition_id: string | null;
   chapter_count: number;
+  analysis_estimate?: {
+    prompt_tokens: number;
+    completion_tokens: number;
+    points: number | null;
+  } | null;
   chapters: {
     number: number;
     title: string;
@@ -175,6 +180,15 @@ export type GraphNode = {
   description: string;
 };
 
+export type RelationRecord = {
+  chapter: number;
+  label: string;
+  kind: string;
+  status: string;
+  evidence: string;
+  reversed: boolean;
+};
+
 export type GraphEdge = {
   id: string;
   source: string;
@@ -183,6 +197,7 @@ export type GraphEdge = {
   kind: string;
   status: "confirmed" | "inferred" | "disputed";
   first_chapter: number;
+  records?: RelationRecord[];
   evidence: string;
 };
 

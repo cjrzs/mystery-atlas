@@ -1,9 +1,18 @@
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from mystery_atlas_analyzer.points import IDENTITY_CAP, reserve
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from ..analysis_budget import (
+    account,
+    clear_analysis_result,
+    edition_source,
+    estimate_chapters,
+    fund_book,
+    model_settings,
+)
 from ..analysis_dispatch import schedule_analysis, schedule_clue_refresh
 from ..analysis_retry import (
     can_manage_analysis,
@@ -15,10 +24,37 @@ from ..book_structure import reparse_import_structure
 from ..config import get_settings
 from ..database import get_session
 from ..models import AnalysisJob, BookImport, Edition, User, Work
-from ..schemas import AnalysisJobDetailResponse, ClueRefreshResponse
+from ..schemas import AnalysisJobDetailResponse, AnalysisQuoteRequest, ClueRefreshResponse
 from ..security import get_current_user
 
 router = APIRouter(prefix="/analysis-jobs", tags=["analysis jobs"])
+
+
+@router.get("/{job_id}/quote")
+def retry_quote(
+    job_id: str, user: User = Depends(get_current_user), session: Session = Depends(get_session)
+):
+    job = session.get(AnalysisJob, job_id)
+    if not job:
+        raise HTTPException(404, "任务不存在。")
+    edition = session.get(Edition, job.edition_id)
+    work = session.get(Work, job.work_id)
+    if not work or not edition or not can_manage_analysis(user, work, edition):
+        raise HTTPException(403, "无权查看此任务。")
+    book = edition_source(session, job.edition_id)
+    if not book:
+        raise HTTPException(422, "缺少原始书籍，无法试算。")
+    w = account(session, user)
+    if not w.verified:
+        raise HTTPException(403, "请先验证邮箱。")
+    cap = estimate_chapters(book.chapters).summary()["points"]
+    response = {
+        "quoted_points": 0 if w.personal else cap,
+        "available": w.free + w.paid,
+        "model_source": "personal" if w.personal else "platform",
+    }
+    session.commit()
+    return response
 
 
 @router.post(
@@ -31,6 +67,7 @@ def retry_analysis(
     background_tasks: BackgroundTasks,
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
+    quote: AnalysisQuoteRequest | None = None,
 ) -> AnalysisJob:
     job = session.get(AnalysisJob, job_id)
     if job is None:
@@ -77,7 +114,7 @@ def retry_analysis(
             else "ready_for_analysis"
         )
         if book_import.structure_requires_review:
-            job.result_summary = {}
+            clear_analysis_result(session, job)
             job.status = "waiting_structure_review"
             job.stage = "structure_review"
             job.progress = 0
@@ -88,11 +125,11 @@ def retry_analysis(
 
     resume = not structure_changed and not reparse and can_retry_from_checkpoint(job)
     if not resume:
-        job.result_summary = {}
+        clear_analysis_result(session, job)
     schedule_analysis(
         job,
         background_tasks,
-        get_settings(),
+        fund_book(session, user, job, request=quote),
         resume=resume,
     )
     session.commit()
@@ -134,7 +171,7 @@ def retry_failed_stage(
     schedule_analysis(
         job,
         background_tasks,
-        get_settings(),
+        fund_book(session, user, job),
         resume=True,
     )
     session.commit()
@@ -173,11 +210,11 @@ def restart_failed_analysis(
             detail="该任务存在可恢复的阶段检查点，请使用失败阶段重试",
         )
 
-    job.result_summary = {}
+    clear_analysis_result(session, job)
     schedule_analysis(
         job,
         background_tasks,
-        get_settings(),
+        fund_book(session, user, job),
         resume=False,
     )
     session.commit()
@@ -236,7 +273,7 @@ def reanalyze_completed(
     )
     session.add(job)
     session.flush()
-    schedule_analysis(job, background_tasks, get_settings())
+    schedule_analysis(job, background_tasks, fund_book(session, user, job, source))
     session.commit()
     session.refresh(job)
     return job
@@ -265,7 +302,20 @@ def refresh_completed_clues(
         raise HTTPException(status_code=403, detail="无权重处理线索")
     if job.status != "completed" or job.track != "full":
         raise HTTPException(status_code=409, detail="仅支持对已完成的整书分析重处理线索")
-    refresh_status = schedule_clue_refresh(job, background_tasks, get_settings())
+    source = edition_source(session, job.edition_id)
+    cap = (
+        max(1, estimate_chapters(source.chapters).summary()["points"] // 4)
+        if source and source.chapters
+        else 100
+    )
+    token = reserve(session, account(session, user), "clues", "重新提取线索", cap, reference=job.id)
+    refresh_status = schedule_clue_refresh(
+        job, background_tasks, model_settings(session, token), token=token
+    )
+    if refresh_status != "queued":
+        session.rollback()
+    else:
+        session.commit()
     return ClueRefreshResponse(
         job_id=job.id,
         work_id=work.id,
@@ -317,6 +367,16 @@ def refresh_completed_identities(
     ):
         raise HTTPException(422, "缺少可复用的章节人物记录，原分析已保留")
     token = str(uuid4())
+    reserve(
+        session,
+        account(session, user),
+        "identity",
+        "整理人物身份",
+        IDENTITY_CAP,
+        reference=job.id,
+        token=token,
+    )
+    model_settings(session, token)
     job.result_summary = {
         **raw,
         "identity_refresh": {

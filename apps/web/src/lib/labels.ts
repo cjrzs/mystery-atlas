@@ -26,6 +26,7 @@ export const ANALYSIS_STAGE_LABELS: Record<string, string> = {
   full_book_reconciliation: "复核全书推论与结论",
   persistence: "写入结构化档案",
   completed: "已完成",
+  budget_blocked: "可重新试算",
   failed: "阶段失败",
   not_started: "尚未开始",
 };
@@ -39,6 +40,7 @@ export const IMPORT_STAGE_LABELS: Record<string, string> = {
   awaiting_confirmation: "待确认入库类型",
   structure_review_required: "需复核章节结构",
   ready_for_analysis: "已进入档案库",
+  budget_blocked: "请重新上传试算",
   failed: "解析失败",
 };
 

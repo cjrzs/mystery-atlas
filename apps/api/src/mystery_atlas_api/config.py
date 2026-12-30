@@ -46,6 +46,13 @@ class Settings(BaseSettings):
     ai_chunk_overlap_chars: int = 500
     ai_chapters_per_batch: int = 6
     ai_max_concurrency: int = 10
+    smtp_host: str = ""
+    smtp_port: int = 465
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    purchase_instructions: str = ""
+    allow_guest_ai: bool = False
     analysis_execution: Literal["inline", "celery"] = "inline"
 
     model_config = SettingsConfigDict(

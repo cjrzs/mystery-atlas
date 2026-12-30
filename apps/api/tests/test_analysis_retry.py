@@ -181,6 +181,7 @@ def test_only_the_maintainer_can_retry_a_failed_stage(
 def test_retry_reparses_an_epub_created_by_an_older_parser(
     monkeypatch,
 ) -> None:
+    monkeypatch.setattr("mystery_atlas_analyzer.book_budget.budget_rates", lambda *_: (1, 4))
     monkeypatch.setenv("MYSTERY_ATLAS_AI_BASE_URL", "https://unused.test/v1")
     monkeypatch.setenv("MYSTERY_ATLAS_AI_READING_MODEL", "test-model")
     monkeypatch.setenv("MYSTERY_ATLAS_ANALYSIS_EXECUTION", "inline")

@@ -12,11 +12,14 @@ import httpx
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
+from mystery_atlas_analyzer.book_budget import BudgetError
+from mystery_atlas_analyzer.points import CHAT_CAP, TRUTH_CAP, Meter, finish, reserve
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from ..analysis_budget import account, model_settings
 from ..assistant_context import chapter_summaries, graph_anchors, is_overview_question
 from ..assistant_history import PAGE_SIZE, Reading, checked_parts
 from ..assistant_model import answer, replay
@@ -43,7 +46,7 @@ class Scope(BaseModel):
     edition_id: str = Field(min_length=1, max_length=36)
     slug: str = Field(min_length=1, max_length=160)
     item_id: str | None = Field(default=None, min_length=1, max_length=36)
-    through_chapter: int = Field(ge=1, le=999)
+    through_chapter: int = Field(ge=1, le=2_147_483_647)
     truth_mode: bool = False
 
 
@@ -53,6 +56,7 @@ class Access(Scope):
 
 class Question(Access):
     question: str = Field(min_length=1, max_length=800)
+    model_source: str | None = None
     conversation: str | None = Field(default=None, max_length=2048)
 
 
@@ -279,6 +283,27 @@ def ask(
     book, ceiling = reading.book, reading.ceiling
     expected, history, recent = reading.context(session, question.conversation)
     bind = session.get_bind()
+    token = None
+    personal = False
+    if user:
+        w = account(session, user)
+        personal = w.personal
+        if question.model_source is not None and question.model_source != (
+            "personal" if personal else "platform"
+        ):
+            raise HTTPException(409, "模型设置已变更，请确认付款方式后重新提问。")
+        token = reserve(
+            session,
+            w,
+            "chat",
+            "真相复盘" if reading.truth_mode else "本书助手",
+            TRUTH_CAP if reading.truth_mode else CHAT_CAP,
+        )
+        settings = model_settings(session, token).model_copy(
+            update={"_point_meter": Meter(bind, token)}
+        )
+    elif settings.environment != "development" or not settings.allow_guest_ai:
+        raise HTTPException(401, "登录后可用每月免费点数或个人密钥提问。")
     model = (settings.ai_truth_model if reading.truth_mode else "") or settings.ai_reading_model
     if not settings.ai_base_url or not model:
         raise HTTPException(503, "本书助手尚未配置阅读模型")
@@ -311,10 +336,13 @@ def ask(
             )
         else:
             output = answer(settings, question.question, history, ceiling, blocks, anchors)
+    session.expire_on_commit = False
+    session.commit()
     session.close()  # No database transaction while waiting for the model.
 
     async def stream():
         if not slots.acquire(blocking=False):
+            finish(bind, token)
             yield event("error", message="本书助手正在处理其他提问，请稍后重试")
             return
         replies = []
@@ -336,9 +364,11 @@ def ask(
                 replies.append({"text": message, "sources": []})
                 yield event("delta", **replies[0])
             saved = await run_in_threadpool(
-                reading.save, bind, expected, question.question, replies
+                reading.save, bind, expected, question.question, replies, token
             )
             yield event("done", **saved)
+        except BudgetError as exc:
+            yield event("error", message=str(exc))
         except HTTPException as exc:
             yield event("error", message=exc.detail)
         except SQLAlchemyError as exc:
@@ -353,6 +383,12 @@ def ask(
                 if exc.response.status_code == 402
                 else "模型服务暂时不可用，请稍后重试"
             )
+            if (
+                getattr(settings, "_point_meter", None)
+                and personal
+                and exc.response.status_code in (401, 402, 403)
+            ):
+                message = "个人密钥无效或余额不足，请检查个人模型设置。本次未扣平台点数。"
             yield event("error", message=message)
         except (httpx.HTTPError, ValueError, TypeError, AttributeError) as exc:
             logger.warning("Reader assistant failed (%s)", type(exc).__name__)
@@ -360,6 +396,7 @@ def ask(
 
         finally:
             slots.release()
+            finish(bind, token)
             await output.aclose()
 
     response = StreamingResponse(

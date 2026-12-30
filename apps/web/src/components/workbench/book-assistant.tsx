@@ -1,5 +1,8 @@
 "use client";
 
+import Link from "next/link";
+import { useAuth } from "../auth-provider";
+import {useBalance,fmt,total} from "../point-balance";
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, BookOpen, ChevronDown, History, MessageSquarePlus, ShieldAlert, ShieldCheck, Square } from "lucide-react";
 import { AssistantHistory } from "./assistant-history";
@@ -7,6 +10,8 @@ import type { AnswerPart, Citation } from "@/lib/book-assistant";
 import type { Assistant } from "./use-book-assistant";
 
 export function BookAssistant({ chat, title }: { chat: Assistant; title: string }) {
+  const {user}=useAuth();
+  const {balance}=useBalance(user?.id);
   const [history, setHistory] = useState(false);
   const previousHeight = useRef(0);
   const log = useRef<HTMLDivElement>(null);
@@ -110,8 +115,11 @@ export function BookAssistant({ chat, title }: { chat: Assistant; title: string 
         {chat.busy && <p role="status" className="animate-pulse text-xs text-ink-muted">{chat.truthMode ? "正在梳理经过，核对推理和原文…" : "正在思考…"}</p>}
         {chat.error && <p role="alert" className="text-xs text-crimson">{chat.error}</p>}
       </div>
+      <Link className="block px-3 py-2 text-xs text-teal-archive" href={user?"/points":"/login"}>
+        {!user?"登录后使用免费点数或个人密钥提问":!balance?"查看点数与模型":!balance.verified?"验证邮箱领取免费点数":balance.personal?"使用个人密钥 · 平台扣 0 点":"可用 "+fmt(total(balance))+" 点 · 本轮最多 "+(chat.truthMode?50:5)+" 点"} ›
+      </Link>
       <form className="flex items-end gap-2 border-t border-line/70 p-3"
-        onSubmit={event => { event.preventDefault(); follow.current = true; void chat.send(); }}>
+        onSubmit={event => { event.preventDefault(); follow.current = true; void chat.send(balance?.personal?"personal":"platform"); }}>
         <textarea rows={2} maxLength={800} aria-label="询问本书助手" placeholder={chat.truthMode ? "复盘全书，追问动机、诡计和证据…" : "聊聊你对人物、情节或线索的看法…"}
           disabled={!chat.ready || chat.busy} value={chat.draft} onChange={e => chat.setDraft(e.target.value)}
           onKeyDown={e => {

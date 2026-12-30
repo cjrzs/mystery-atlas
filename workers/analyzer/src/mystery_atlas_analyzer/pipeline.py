@@ -6,14 +6,16 @@ import logging
 import re
 import time
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from dataclasses import dataclass, replace
 from threading import Event, Lock
 from typing import Any
+from urllib.error import HTTPError
 
 from pydantic import BaseModel
 
 from .adaptive import run_adaptive_synthesis
+from .book_budget import BudgetError
 from .clues import extract_clues
 from .contracts import (
     AnalysisCheckpoint,
@@ -49,7 +51,9 @@ from .contracts import (
 from .identities import candidates as identity_candidates
 from .identities import project, review_identities
 from .investigation import VERSION, investigate, reread
+from .memory_budget import LimitedAdapter
 from .model_adapters import ModelContentIdleError, ModelOutputTruncatedError, ModelResponseError
+from .segments import segment_bounds
 
 logger = logging.getLogger(__name__)
 
@@ -90,32 +94,7 @@ def _notify(
 
 
 def _split_text(text: str, limit: int, overlap: int) -> list[tuple[int, str]]:
-    if limit < 1000:
-        raise ValueError("max_chunk_chars must be at least 1000")
-    if overlap < 0 or overlap >= limit:
-        raise ValueError("chunk_overlap_chars must be between 0 and max_chunk_chars")
-    if len(text) <= limit:
-        return [(0, text)]
-
-    chunks: list[tuple[int, str]] = []
-    start = 0
-    while start < len(text):
-        hard_end = min(start + limit, len(text))
-        end = hard_end
-        if hard_end < len(text):
-            candidates = [
-                text.rfind("\n", start + limit // 2, hard_end),
-                text.rfind("。", start + limit // 2, hard_end),
-                text.rfind(". ", start + limit // 2, hard_end),
-            ]
-            best = max(candidates)
-            if best > start:
-                end = best + 1
-        chunks.append((start, text[start:end]))
-        if end >= len(text):
-            break
-        start = max(end - overlap, start + 1)
-    return chunks
+    return [(start, text[start:end]) for start, end in segment_bounds(text, limit, overlap)]
 
 
 def _citation_page(chapter: SourceChapter, start_char: int) -> int | None:
@@ -542,6 +521,7 @@ def _merge_claims_adaptively(
     parent_batch_id: str | None = None,
     split_keys: set[str] | None = None,
     on_split_decided: Callable[[str], None] | None = None,
+    preserved_batches: set[str] | None = None,
 ) -> tuple[list[ClaimFinding], list[str], list[str]]:
     if not candidates:
         return [], [], []
@@ -577,6 +557,7 @@ def _merge_claims_adaptively(
                 parent_batch_id=batch_key,
                 split_keys=split_keys,
                 on_split_decided=on_split_decided,
+                preserved_batches=preserved_batches,
             )
 
         if max_concurrency > 1 and len(batches) > 1:
@@ -591,6 +572,10 @@ def _merge_claims_adaptively(
             combined = _combine_claim_merge_outputs(
                 [merge_batch(batch) for batch in batches]
             )
+        # Avoid recursively resending virtually the same book when few claims merged.
+        # All cited statements survive for the independent evidence audit.
+        if len(batches) > 8 and len(combined[0]) * 4 > len(candidates) * 3:
+            return combined
         if 1 < len(combined[0]) < len(candidates):
             next_level = _merge_claims_adaptively(
                 adapter,
@@ -605,6 +590,7 @@ def _merge_claims_adaptively(
                 parent_batch_id=batch_key,
                 split_keys=split_keys,
                 on_split_decided=on_split_decided,
+                preserved_batches=preserved_batches,
             )
             return (
                 next_level[0],
@@ -614,6 +600,11 @@ def _merge_claims_adaptively(
         return combined
     def generate_result(batch: list[dict[str, Any]]) -> ClaimMergeResult:
         current_key = _claim_batch_key(batch)
+        if preserved_batches and current_key in preserved_batches:
+            # A legacy worker dispatched this batch but died before saving its
+            # response. _apply_claim_merge keeps every original claim and citation.
+            logger.info("Preserving original claims for previously sent batch_id=%s", current_key)
+            return ClaimMergeResult()
         current_prompt = _claim_merge_prompt(batch, catalog)
         logger.info(
             "AI batch dispatch task=book_claim_merge batch_id=%s "
@@ -807,6 +798,9 @@ def _segment_prompt(
         "Resolve speaker-relative kinship terms locally. Never equate people based only on "
         "surname, profession, a guess or an unrevealed disguise. "
         "Track aliases, changing relationships, alibis, negative clues, and exact times. "
+        "Use one short Chinese predicate per relation. Combine citations for repeated facts. "
+        "Emit a mutual tie once, separate distinct ties between the same people, and "
+        "keep the actor as source for directed actions. Preserve past, alleged and denied roles. "
         "Distinguish story_time from narrative_time. Select the most diagnostic facts, "
         "using brief unique continuous quotations under 120 characters each. "
         "Use at most 8 important items per list. Do not repeat entries or entire paragraphs. "
@@ -1339,7 +1333,22 @@ def _synthesize_parts(
     chapters: list[ChapterAnalysis],
     source_chapters: dict[int, SourceChapter],
     on_batch_completed: Callable[[int, int], None] | None = None,
+    *,
+    cached_parts: dict[str, PartSynthesis] | None = None,
+    saved_splits: set[str] | None = None,
+    on_part: Callable[[str, PartSynthesis], None] | None = None,
+    on_split: Callable[[str], None] | None = None,
 ) -> list[PartSynthesis]:
+    cache = {key: [part] for key, part in (cached_parts or {}).items()}
+    splits = set(saved_splits or ())
+
+    def batch_key(batch):
+        numbers = [item.chapter_number for item in batch]
+        key = hashlib.sha256(json.dumps(numbers).encode()).hexdigest()
+        if key in cache and cache[key][0].chapter_numbers != numbers:
+            raise ValueError("part checkpoint does not match chapter range")
+        return key
+
     batches: list[list[ChapterAnalysis]] = []
     current: list[ChapterAnalysis] = []
     current_parent: tuple[str, ...] | None = None
@@ -1400,6 +1409,12 @@ def _synthesize_parts(
             batch,
             task="part_synthesis",
             generate=lambda items: [synthesize_batch(items)],
+            cache_key=batch_key,
+            cached=cache,
+            cache_combined=False,
+            on_completed=lambda key, result: on_part(key, result[0]) if on_part else None,
+            split_keys=splits,
+            on_split_decided=on_split,
             can_split=lambda items: len(items) > 1,
             split=split,
             combine=lambda groups: [part for group in groups for part in group],
@@ -1423,14 +1438,22 @@ def _synthesize_parts(
         max_workers=min(config.max_concurrency, len(batches)),
         thread_name_prefix="analysis-part",
     ) as executor:
-        futures = {
-            executor.submit(synthesize_adaptively, batch): index
-            for index, batch in enumerate(batches)
-        }
-        for completed, future in enumerate(as_completed(futures), start=1):
-            ordered_groups[futures[future]] = future.result()
-            if on_batch_completed:
-                on_batch_completed(completed, len(batches))
+        pending = iter(enumerate(batches))
+        futures = {}
+        while True:
+            while len(futures) < config.max_concurrency:
+                pair = next(pending, None)
+                if pair is None:
+                    break
+                index, batch = pair
+                futures[executor.submit(synthesize_adaptively, batch)] = index
+            if not futures:
+                break
+            done, _ = wait(futures, return_when=FIRST_COMPLETED)
+            for future in done:
+                ordered_groups[futures.pop(future)] = future.result()
+                if on_batch_completed:
+                    on_batch_completed(len(ordered_groups), len(batches))
     return [
         part
         for index in range(len(batches))
@@ -1616,6 +1639,63 @@ def _editorial_prompt(
             ensure_ascii=False,
         )
     )
+
+
+def _bounded_editorial_prompt(book, parts, timeline, claims, adapter, config, checkpoint, save):
+    """Reduce large editorial inputs by contiguous chapter ranges, never truncate the book."""
+    limit = max(40_000, config.synthesis_batch_chars * 2)
+    if len(parts) < 32:
+        prompt = _editorial_prompt(book, parts, timeline, claims)
+        if len(prompt) <= limit:
+            return prompt
+    # Facts and citations stay in the authoritative timeline/claims throughout.
+    # Only the editorial context is reduced. Every part contributes to a group.
+    cache = dict(checkpoint.editorial_batches)
+    level = list(parts)
+    while True:
+        groups = []
+        group = []
+        size = 0
+        for part in level:
+            length = len(json.dumps(_compact_editorial_part(part), ensure_ascii=False))
+            if group and length + size > limit - 2000:
+                groups.append(group)
+                group, size = [], 0
+            group.append(part)
+            size += length
+        if group:
+            groups.append(group)
+        if len(groups) <= 1:
+            compact = _editorial_prompt(book, level, [], [])
+            if len(compact) > limit:
+                raise ValueError("单个分部超过全书编辑的上下文预算，已保留检查点。")
+            return compact
+        if len(groups) >= len(level):
+            raise ValueError("editorial input cannot be reduced within the context budget")
+        reduced = []
+        for group in groups:
+            prompt = _editorial_prompt(book, group, [], [])
+            key = hashlib.sha256(prompt.encode()).hexdigest()
+            if key not in cache:
+                cache[key] = adapter.generate(
+                    task="book_editorial_group",
+                    system=(
+                        "Summarize just this chapter range for a later whole-book editor. "
+                        "Keep important developments, reversals and uncertainties. "
+                        "Use Chinese, at most 1800 characters and up to 6 entries per list."
+                    ),
+                    prompt=prompt,
+                    model=config.reading_model,
+                    response_model=BookEditorial,
+                )
+                save(editorial_batches=dict(cache))
+            item = cache[key]
+            reduced.append(PartSynthesis(
+                chapter_numbers=[n for part in group for n in part.chapter_numbers],
+                summary=item.overview,
+                **item.model_dump(exclude={"overview", "structure", "action_insights"}),
+            ))
+        level = reduced
 
 
 def _generate_editorial_adaptively(
@@ -2048,6 +2128,37 @@ def _reconciliation_evidence(
     return list(selected.values())
 
 
+def _resume_key(book: BookInput, config: PipelineConfig, checkpoint: AnalysisCheckpoint) -> str:
+    """Bind cached results to the source and processing rules, independent of routing."""
+    source = book.model_dump_json().encode()
+    rules = replace(config, reading_model="", truth_model="", max_concurrency=1)
+    digest = hashlib.sha256((VERSION + repr(rules)).encode())
+    digest.update(source)
+    key = "source-v1:" + digest.hexdigest()
+    previous = checkpoint.engine_key
+    if not previous or previous == key:
+        return key
+
+    # Old keys included both model names. Trust a legacy snapshot only after
+    # reconstructing its exact digest, including the entire original book.
+    if re.fullmatch(r"[0-9a-f]{64}", previous):
+        models = {config.reading_model, config.truth_model, ""}
+        for record in checkpoint.calls:
+            model = record.get("model")
+            if isinstance(model, str) and model:
+                models.add(model)
+            if len(models) > 5:
+                break
+        for reading in sorted(models - {""}):
+            for truth in sorted(models):
+                legacy = replace(config, reading_model=reading, truth_model=truth)
+                candidate = hashlib.sha256((VERSION + repr(legacy)).encode())
+                candidate.update(source)
+                if candidate.hexdigest() == previous:
+                    return key
+    raise ValueError("无法确认断点与当前原文和分析配置一致，已保留原断点并停止分析。")
+
+
 def analyze_book(
     book: BookInput,
     adapter: ModelAdapter,
@@ -2056,6 +2167,7 @@ def analyze_book(
     *,
     checkpoint: AnalysisCheckpoint | None = None,
     on_checkpoint: CheckpointCallback | None = None,
+    incremental: bool = False,
 ) -> BookAnalysis:
     """Analyze a complete book through the module's single public interface."""
     if not book.chapters:
@@ -2072,17 +2184,16 @@ def analyze_book(
     if len(numbers) != len(set(numbers)):
         raise ValueError("chapter numbers must be unique")
 
-    active_checkpoint = (
-        checkpoint.model_copy(deep=True) if checkpoint is not None else AnalysisCheckpoint()
-    )
+    # Pipeline updates are copy-on-write. The database sink serializes synchronously.
+    active_checkpoint = checkpoint.model_copy() if checkpoint is not None else AnalysisCheckpoint()
+    large = len(numbers) >= 128 or sum(len(ch.text) for ch in book.chapters) >= 1_000_000
+    if large:
+        adapter = LimitedAdapter(adapter)
     started = time.monotonic()
     v2 = config.reading_model.casefold().startswith(("deepseek-v4", "deepseek-flash"))
-    engine_key = hashlib.sha256((VERSION+repr(config)+book.model_dump_json()).encode()).hexdigest()
-    if (active_checkpoint.engine_key and active_checkpoint.engine_key != engine_key) or (
-        v2 and checkpoint is not None and not active_checkpoint.engine_key
-    ):
-        active_checkpoint = AnalysisCheckpoint()
-    active_checkpoint.engine_key = engine_key
+    if v2 and not active_checkpoint.engine_key and active_checkpoint != AnalysisCheckpoint():
+        raise ValueError("旧断点缺少原文校验标识，已保留原断点并停止分析。")
+    active_checkpoint.engine_key = _resume_key(book, config, active_checkpoint)
     resumed_ms=active_checkpoint.elapsed_ms
     def elapsed():
         return resumed_ms+round((time.monotonic()-started)*1000)
@@ -2109,11 +2220,16 @@ def analyze_book(
 
     def persist_checkpoint_locked(**updates: Any) -> None:
         nonlocal active_checkpoint
+        for field in updates.keys():
+            if field.endswith("_batches") or field == "case_reviews":
+                updates[field] = {**getattr(active_checkpoint, field), **updates[field]}
+            elif field.endswith("_splits"):
+                updates[field] = getattr(active_checkpoint, field) | updates[field]
         updates["calls"] = records()
         updates["elapsed_ms"] = elapsed()
-        active_checkpoint = active_checkpoint.model_copy(update=updates, deep=True)
+        active_checkpoint = active_checkpoint.model_copy(update=updates)
         if on_checkpoint:
-            on_checkpoint(active_checkpoint.model_copy(deep=True))
+            on_checkpoint(active_checkpoint if incremental else active_checkpoint.model_copy(deep=True))
 
     def save_checkpoint(**updates: Any) -> None:
         with checkpoint_lock:
@@ -2125,11 +2241,13 @@ def analyze_book(
         detail: str,
     ) -> None:
         with checkpoint_lock:
-            chapter_work = dict(active_checkpoint.chapter_work)
-            chapter_work[str(chapter_number)] = work
-            persist_checkpoint_locked(chapter_work=chapter_work)
+            # A request starting is progress telemetry, not a new saved result.
+            if active_checkpoint.chapter_work.get(str(chapter_number)) != work:
+                chapter_work = dict(active_checkpoint.chapter_work)
+                chapter_work[str(chapter_number)] = work
+                persist_checkpoint_locked(chapter_work=chapter_work)
             completed_chapters = len(active_checkpoint.chapters)
-        progress = 5 + round(completed / total_chapters * 45)
+        progress = 5 + round(completed_chapters / total_chapters * 45)
         _notify(
             on_progress,
             "chapter_synthesis",
@@ -2202,52 +2320,88 @@ def analyze_book(
             max_workers=min(config.max_concurrency, total_chapters),
             thread_name_prefix="analysis-chapter",
         ) as executor:
-            future_indexes = {
-                executor.submit(
-                    _analyze_source_chapter,
-                    book,
-                    chapter,
-                    adapter,
-                    config,
-                    work_checkpoint=active_checkpoint.chapter_work.get(
-                        str(chapter.number)
-                    ),
-                    on_work_checkpoint=lambda work, detail, chapter_number=chapter.number: (
-                        save_chapter_work(chapter_number, work, detail)
-                    ),
-                ): index
-                for index, chapter in enumerate(book.chapters)
-                if chapter_results[index] is None
-            }
+            pending = (i for i, result in enumerate(chapter_results) if result is None)
+            in_flight: dict[Future[ChapterAnalysis], int] = {}
             chapter_failures: list[Exception] = []
-            for future in as_completed(future_indexes):
-                chapter_index = future_indexes[future]
-                try:
-                    chapter_results[chapter_index] = future.result()
-                except Exception as exc:
-                    chapter_failures.append(exc)
-                    continue
-                completed += 1
-                complete_chapter_checkpoint(
-                    book.chapters[chapter_index].number,
-                    [item for item in chapter_results if item is not None],
-                )
-                progress = 5 + round(completed / total_chapters * 45)
-                _notify(
-                    on_progress,
-                    "chapter_synthesis",
-                    progress,
-                    f"chapter {book.chapters[chapter_index].number} analyzed",
-                )
+            denied = 0
+            blocked = False
+            while True:
+                while not blocked and len(in_flight) < config.max_concurrency:
+                    index = next(pending, None)
+                    if index is None:
+                        break
+                    chapter = book.chapters[index]
+                    future = executor.submit(
+                        _analyze_source_chapter,
+                        book,
+                        chapter,
+                        adapter,
+                        config,
+                        work_checkpoint=active_checkpoint.chapter_work.get(str(chapter.number)),
+                        on_work_checkpoint=lambda work, detail, number=chapter.number: (
+                            save_chapter_work(number, work, detail)
+                        ),
+                    )
+                    in_flight[future] = index
+                if not in_flight:
+                    break
+                finished, _ = wait(in_flight, return_when=FIRST_COMPLETED)
+                for future in finished:
+                    chapter_index = in_flight.pop(future)
+                    try:
+                        chapter_results[chapter_index] = future.result()
+                    except Exception as exc:
+                        if isinstance(exc, BudgetError):
+                            blocked = True
+                            chapter_failures.insert(0, exc)
+                            continue
+                        chapter_failures.append(exc)
+                        cause = exc.__cause__ or exc
+                        if isinstance(cause, HTTPError) and cause.code in (401, 403):
+                            denied += 1
+                            if denied >= 3 and not blocked:
+                                # Drain the in-flight chapters so their successes are saved.
+                                blocked = True
+                                logger.warning(
+                                    "Stopping new chapter requests after HTTP %s", cause.code
+                                )
+                        continue
+                    denied = 0
+                    completed += 1
+                    complete_chapter_checkpoint(
+                        book.chapters[chapter_index].number,
+                        [item for item in chapter_results if item is not None],
+                    )
+                    progress = 5 + round(completed / total_chapters * 45)
+                    _notify(
+                        on_progress,
+                        "chapter_synthesis",
+                        progress,
+                        f"chapter {book.chapters[chapter_index].number} analyzed",
+                    )
             if chapter_failures:
                 raise chapter_failures[0]
 
     ordered_chapters = [item for item in chapter_results if item is not None]
     if len(ordered_chapters) != total_chapters:
         raise RuntimeError("one or more chapters did not produce an analysis")
+    if large:
+        config = replace(config, max_concurrency=min(config.max_concurrency, 2))
 
     source_chapters = {chapter.number: chapter for chapter in book.chapters}
-    verified_chapters = _walk_and_verify(ordered_chapters, source_chapters)
+    if large and incremental:
+        # The synchronous DB sink owns this working set. Completed chapters have
+        # already been committed. Replace one working copy at a time, without
+        # changing the persisted source or retaining a second full object graph.
+        del checkpoint_chapters, chapter_results
+        by_number = {c.chapter_number: i for i, c in enumerate(active_checkpoint.chapters)}
+        for i, ch in enumerate(ordered_chapters):
+            checked = _walk_and_verify(ch, source_chapters)
+            active_checkpoint.chapters[by_number[ch.chapter_number]] = checked
+            ordered_chapters[i] = checked
+        verified_chapters = ordered_chapters
+    else:
+        verified_chapters = _walk_and_verify(ordered_chapters, source_chapters)
     identity_links = active_checkpoint.identity_links
     if identity_links is None:
         identity_links = review_identities(
@@ -2256,6 +2410,7 @@ def analyze_book(
         save_checkpoint(identity_links=identity_links)
     cast = project(verified_chapters, max(source_chapters), identity_links)
     names = [p.name for p in cast.people.values()]
+    del cast
 
     case_cancelled = Event()
     case_status: dict[str, Any] = {"visible": False, "done": 0, "total": 0}
@@ -2280,7 +2435,7 @@ def analyze_book(
 
     case_executor: ThreadPoolExecutor | None = None
     case_future: Future[Any] | None = None
-    if v2 and config.max_concurrency > 1:
+    if v2 and config.max_concurrency > 1 and not large:
         case_executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="analysis-case-reread"
         )
@@ -2306,6 +2461,10 @@ def analyze_book(
                 config,
                 ordered_chapters,
                 source_chapters,
+                cached_parts=active_checkpoint.part_batches,
+                saved_splits=active_checkpoint.part_splits,
+                on_part=lambda key, part: save_checkpoint(part_batches={key: part}),
+                on_split=lambda key: save_checkpoint(part_splits={key}),
                 on_batch_completed=lambda completed, total: _notify(
                     on_progress,
                     "book_synthesis",
@@ -2315,6 +2474,8 @@ def analyze_book(
             )
             save_checkpoint(parts=parts)
 
+        if [n for part in parts for n in part.chapter_numbers] != numbers:
+            raise ValueError("分部检查点与原书章节范围不一致，已停止分析。")
         verified_parts = _walk_and_verify(parts, source_chapters)
         citation_catalog = _verified_citation_catalog(
             [verified_chapters, verified_parts]
@@ -2362,6 +2523,7 @@ def analyze_book(
                         max_concurrency=config.max_concurrency,
                         split_keys=claim_splits,
                         on_split_decided=save_claim_split,
+                        preserved_batches=active_checkpoint.preserved_claim_batches,
                     )
                 )
                 save_checkpoint(
@@ -2414,11 +2576,9 @@ def analyze_book(
                 editorial = _generate_editorial_adaptively(
                     adapter,
                     model=config.reading_model,
-                    prompt=_editorial_prompt(
-                        book,
-                        verified_parts,
-                        timeline,
-                        claims,
+                    prompt=_bounded_editorial_prompt(
+                        book, verified_parts, timeline, claims, adapter, config,
+                        active_checkpoint, save_checkpoint,
                     ),
                     split_mode=active_checkpoint.editorial_split,
                     cached_sections=editorial_sections,
@@ -2599,9 +2759,12 @@ def analyze_book(
         if case_executor is not None:
             case_executor.shutdown(wait=False, cancel_futures=True)
 
-    revelations = review_identities(
-        identity_candidates(verified_chapters, investigation), adapter, config.reconciliation_model
-    )
+    revelations = active_checkpoint.revelations
+    if revelations is None:
+        revelations = review_identities(
+            identity_candidates(verified_chapters, investigation), adapter, config.reconciliation_model
+        )
+        save_checkpoint(revelations=revelations)
     calls = records()
     prices = [call.get("estimated_cny") for call in calls]
     return BookAnalysis(

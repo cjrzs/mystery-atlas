@@ -177,6 +177,7 @@ export function InspectorPanel({
           ) : selectedRelation && analysis ? (
             <RelationDetails
               relation={selectedRelation}
+              chapter={chapter}
               nodes={analysis.graph.nodes}
               onSelectCharacter={(id) => onSelectEntity({ type: "node", id })}
               onJumpChapter={onJumpChapter}
@@ -367,6 +368,11 @@ function CharacterDetails({
                       className="text-left text-[13px] font-medium text-ink hover:text-teal-archive cursor-pointer"
                     >
                       {relation.label}
+                      {(relation.records?.length ?? 0) > 1 && (
+                        <span className="ml-2 text-[11px] font-normal text-ink-muted">
+                          {relation.records?.length} 条记录
+                        </span>
+                      )}
                     </button>
                     <Badge tone={statusBadgeTone(relation.status)}>
                       {graphStatusName(relation.status)}
@@ -378,7 +384,7 @@ function CharacterDetails({
                       onClick={() => onSelectCharacter(otherId)}
                       className="font-medium text-teal-archive hover:underline cursor-pointer"
                     >
-                      → {otherName}
+                      {relation.source === character.id ? "→" : "←"} {otherName}
                     </button>
                     <span className="tabular-nums text-[10px] text-ink-subtle">
                       {relationKindName(relation.kind)} · 第 {relation.first_chapter} 章
@@ -396,17 +402,20 @@ function CharacterDetails({
 
 function RelationDetails({
   relation,
+  chapter,
   nodes,
   onSelectCharacter,
   onJumpChapter,
 }: {
   relation: GraphEdge;
+  chapter: number;
   nodes: GraphNode[];
   onSelectCharacter: (id: string) => void;
   onJumpChapter: (chapter: number) => void;
 }) {
   const source = nodes.find((item) => item.id === relation.source);
   const target = nodes.find((item) => item.id === relation.target);
+  const records = (relation.records ?? []).filter((record) => record.chapter <= chapter);
 
   return (
     <div className="space-y-4">
@@ -441,7 +450,7 @@ function RelationDetails({
       </div>
 
       <div className="flex items-center justify-between rounded-xl bg-ink/[0.035] px-3.5 py-2.5 text-[13px]">
-        <span className="text-ink-muted">首次确立章节</span>
+        <span className="text-ink-muted">首次记录章节</span>
         <button
           type="button"
           onClick={() => onJumpChapter(relation.first_chapter)}
@@ -452,10 +461,38 @@ function RelationDetails({
       </div>
 
       <section className="space-y-2">
-        <h3 className="px-1 text-[12px] font-semibold text-ink-subtle">原文证据摘录</h3>
-        <blockquote className="rounded-r-2xl rounded-l-[4px] border-l-[3px] border-teal-archive bg-ink/[0.035] px-3.5 py-3 font-serif text-[14px] leading-relaxed text-ink">
-          {relation.evidence || "暂无已核验的直接原文引文。"}
-        </blockquote>
+        {records.length ? (
+          <>
+            <h3 className="px-1 text-[12px] font-semibold text-ink-subtle">
+              关系记录 · {records.length} 条
+            </h3>
+            {records.map((record, i) => (
+              <details key={`${relation.id}-${i}`} className="border-t border-line py-2 text-[13px]">
+                <summary className="cursor-pointer break-words rounded-sm font-medium hover:text-teal-archive">
+                  第 {record.chapter} 章 · {record.label}
+                </summary>
+                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-ink-muted">
+                  <span>{record.reversed ? target?.name : source?.name} → {record.reversed ? source?.name : target?.name}</span>
+                  <Badge tone={statusBadgeTone(record.status)}>{graphStatusName(record.status)}</Badge>
+                </div>
+                <blockquote className="my-2 border-l-2 border-teal-archive/30 pl-3 font-serif leading-relaxed">
+                  {record.evidence || "暂无已核验的直接原文引文。"}
+                </blockquote>
+                <button type="button" onClick={() => onJumpChapter(record.chapter)}
+                  className="cursor-pointer text-xs text-teal-archive hover:underline">
+                  查看第 {record.chapter} 章 ↗
+                </button>
+              </details>
+            ))}
+          </>
+        ) : (
+          <>
+            <h3 className="px-1 text-[12px] font-semibold text-ink-subtle">原文证据摘录</h3>
+            <blockquote className="rounded-r-2xl rounded-l-[4px] border-l-[3px] border-teal-archive bg-ink/[0.035] px-3.5 py-3 font-serif text-[14px] leading-relaxed text-ink">
+              {relation.evidence || "暂无已核验的直接原文引文。"}
+            </blockquote>
+          </>
+        )}
       </section>
     </div>
   );

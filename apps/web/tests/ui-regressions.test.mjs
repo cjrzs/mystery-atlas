@@ -103,7 +103,7 @@ test("import confirmation only asks for archive type after AI metadata preparse"
   assert.doesNotMatch(importPage, /setTitle|setAuthor|setPublisher|setTranslator|setIsbn/);
   assert.match(
     importPage,
-    /JSON\.stringify\(\{\s*visibility,\s*rights_confirmed:\s*visibility === "public",\s*\}\)/,
+    /JSON\.stringify\(\{\s*visibility,\s*quoted_points:[^,]+,\s*model_source:[^,]+,\s*rights_confirmed:\s*visibility === "public",\s*\}\)/,
   );
 });
 

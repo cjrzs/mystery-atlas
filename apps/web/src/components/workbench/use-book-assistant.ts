@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, apiRequest, type ReaderBook } from "@/lib/api";
+import { changed } from "../point-balance";
 import { streamAnswer, type AnswerPart, type Citation } from "@/lib/book-assistant";
 
 type Turn = { id: string; through_chapter: number; truth_mode: boolean; question: string; parts: AnswerPart[] };
@@ -136,7 +137,7 @@ export function useBookAssistant({
     }
   }
 
-  async function send() {
+  async function send(source?:string) {
     const question = chat.draft.trim();
     if (!book || !ready || chat.loading || !question || active.current) return;
     const controller = new AbortController();
@@ -153,7 +154,7 @@ export function useBookAssistant({
     try {
       const access = await authorize(signal);
       const saved = await streamAnswer({
-        ...access, question, conversation: chat.conversation,
+        ...access, question, model_source:source, conversation: chat.conversation,
       }, signal, part => {
         parts.push(part);
         publish();
@@ -161,6 +162,7 @@ export function useBookAssistant({
       signal.throwIfAborted();
       remember(owner, saved.id);
       publish(saved);
+      changed();
     } catch (error) {
       if (active.current !== controller) return;
       setChat({ ...chat, busy: false,

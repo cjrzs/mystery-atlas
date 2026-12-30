@@ -1,9 +1,16 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
+from functools import wraps
 from typing import Any
 
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from .account_tables import PointEntry
+from .book_budget import BudgetError, estimate_book
 from .clues import CLUE_ENGINE_VERSION, extract_clues_from_report
 from .contracts import (
     AnalysisCheckpoint,
@@ -17,6 +24,14 @@ from .model_adapters import (
     OpenAICompatibleAdapter,
 )
 from .pipeline import PipelineConfig, analyze_book
+from .points import (
+    OFFICIAL,
+    Meter,
+    VaultSettings,
+    finish,
+    is_platform_channel,
+    resolve_model,
+)
 from .repository import SQLAlchemyAnalysisRepository
 from .settings import AnalyzerSettings
 
@@ -39,6 +54,93 @@ def _resume_stage(
     return "source_validation", 1
 
 
+def funded(kind):
+    """Use only the payer and credential version pinned to this operation."""
+
+    def decorate(fn):
+        @wraps(fn)
+        def run(job_id, *args, settings=None, repository=None, adapter=None, **kwargs):
+            config = settings or AnalyzerSettings.from_env()
+            repo = repository or SQLAlchemyAnalysisRepository(config.database_url)
+            expected = (
+                (args[0] if args else kwargs.get("token"))
+                if kind == "identity"
+                else kwargs.pop("billing_id", None)
+            )
+            token = None
+            repo.billing_token = None
+            try:
+                with Session(repo.engine) as db, db.begin():
+                    e = db.scalar(
+                        select(PointEntry)
+                        .where(PointEntry.active == f"{kind}:{job_id}")
+                        .with_for_update()
+                    )
+                    if expected and (not e or e.id != expected):
+                        raise BudgetError("该任务已失效。")
+                    if e:
+                        if kind != "book":
+                            if e.state != "held" or e.active is None or e.claimed:
+                                raise BudgetError("该任务正在处理。")
+                            e.claimed = True
+                        token = e.id
+                        repo.billing_token = token
+                        custom = resolve_model(db, token)
+                        if custom:
+                            config = replace(
+                                config,
+                                ai_base_url=OFFICIAL,
+                                ai_provider="openai-compatible",
+                                ai_api_key=custom["ai_api_key"],
+                                reading_model=e.model,
+                                truth_model=e.model,
+                            )
+                        elif VaultSettings().environment == "production" and not is_platform_channel(
+                            config.ai_base_url,
+                            config.reading_model,
+                            config.truth_model,
+                            config.ai_api_key,
+                        ):
+                            raise BudgetError("平台模型配置已变更，请联系管理员。")
+                    elif (
+                        adapter is None and kind == "book" and not kwargs.pop("operator_run", False)
+                    ):
+                        raise BudgetError("历史任务需要重新确认点数或个人密钥，请手动重试。")
+                return fn(
+                    job_id, *args, settings=config, repository=repo, adapter=adapter, **kwargs
+                )
+            except Exception as exc:
+                finish(repo.engine, token)
+                if kind == "book":
+                    table = repo.table("analysis_jobs")
+                    with repo.engine.begin() as conn:
+                        conn.execute(
+                            update(table)
+                            .where(table.c.id == job_id, table.c.status.in_(["queued", "running"]))
+                            .values(
+                                status="failed",
+                                error=str(exc)[:300]
+                                if isinstance(exc, BudgetError)
+                                else "分析启动失败，请重试。",
+                            )
+                        )
+                elif kind == "identity" and token:
+                    try:
+                        repo.finish_identity_refresh(job_id, token, None, {})
+                    except ValueError:
+                        pass
+                raise
+
+        return run
+
+    return decorate
+
+
+def job_meter(repo):
+    return Meter(repo.engine, repo.billing_token) if repo.billing_token else None
+
+
+@funded("book")
 def run_analysis_job(
     job_id: str,
     *,
@@ -67,22 +169,18 @@ def run_analysis_job(
                 status="waiting_configuration",
                 stage="waiting_for_ai_configuration",
                 progress=0,
-                error=(
-                    "Configure MYSTERY_ATLAS_AI_BASE_URL and "
-                    "MYSTERY_ATLAS_AI_READING_MODEL"
-                ),
+                error=("Configure MYSTERY_ATLAS_AI_BASE_URL and MYSTERY_ATLAS_AI_READING_MODEL"),
             )
             raise ModelConfigurationError("AI analysis provider is not configured")
         adapter = OpenAICompatibleAdapter(
+            budget=job_meter(repo),
             base_url=current_settings.ai_base_url,
             api_key=current_settings.ai_api_key,
             job_id=job_id,
             work_id=loaded.work_id,
             edition_id=loaded.edition_id,
             timeout_seconds=current_settings.timeout_seconds,
-            content_idle_timeout_seconds=(
-                current_settings.content_idle_timeout_seconds
-            ),
+            content_idle_timeout_seconds=(current_settings.content_idle_timeout_seconds),
             progress_callback=stream_progress,
         )
 
@@ -125,6 +223,18 @@ def run_analysis_job(
         stage_detail=current_detail,
     )
     try:
+        live = isinstance(adapter, OpenAICompatibleAdapter)
+        estimate = estimate_book(
+            (ch.text for ch in loaded.book.chapters),
+            base_url=adapter.base_url if live else "https://api.deepseek.com",
+            reading=current_settings.reading_model if live else "deepseek-flash",
+            truth=current_settings.truth_model if live else "",
+            chunk=current_settings.max_chunk_chars,
+            overlap=current_settings.chunk_overlap_chars,
+            batch=current_settings.chapters_per_batch,
+        )
+        if live:
+            adapter = replace(adapter, budget=job_meter(repo))
         report = analyze_book(
             loaded.book,
             adapter,
@@ -140,7 +250,9 @@ def run_analysis_job(
             on_progress=progress,
             checkpoint=active_checkpoint,
             on_checkpoint=checkpoint,
+            incremental=True,
         )
+        report.engine["estimate"] = estimate.summary()
         progress(AnalysisProgress(stage="persistence", progress=96, detail="saving report"))
         counts = repo.persist_report(job_id, report)
         return {
@@ -158,11 +270,12 @@ def run_analysis_job(
             stage=current_stage,
             progress=current_progress,
             error=str(exc)[:4000],
-            stage_detail=current_detail,
+            stage_detail=str(exc) if isinstance(exc, BudgetError) else current_detail,
         )
         raise
 
 
+@funded("clues")
 def run_clue_refresh_job(
     job_id: str,
     *,
@@ -180,6 +293,7 @@ def run_clue_refresh_job(
         if not current_settings.is_model_configured:
             raise ModelConfigurationError("AI analysis provider is not configured")
         adapter = OpenAICompatibleAdapter(
+            budget=job_meter(repo),
             base_url=current_settings.ai_base_url,
             api_key=current_settings.ai_api_key,
             job_id=job_id,
@@ -220,6 +334,7 @@ def run_clue_refresh_job(
     }
 
 
+@funded("identity")
 def run_identity_refresh_job(
     job_id: str,
     token: str,
@@ -247,6 +362,7 @@ def run_identity_refresh_job(
                 if not config.is_model_configured:
                     raise ModelConfigurationError("缺少人物复核模型")
                 adapter = OpenAICompatibleAdapter(
+                    budget=job_meter(repo),
                     base_url=config.ai_base_url,
                     api_key=config.ai_api_key,
                     job_id=job_id,

@@ -10,7 +10,6 @@ from ..models import (
     BookImport,
     CaseRecord,
     Edition,
-    Evidence,
     Person,
     User,
     Work,
@@ -155,7 +154,7 @@ def get_reader_chapter(
 @router.get("/{slug}/analysis", response_model=WorkbenchAnalysisResponse)
 def get_workbench_analysis(
     slug: str,
-    through_chapter: int = Query(default=1, ge=1, le=999),
+    through_chapter: int = Query(default=1, ge=1, le=2_147_483_647),
     user: User | None = Depends(get_optional_user),
     session: Session = Depends(get_session),
 ) -> WorkbenchAnalysisResponse:
@@ -170,7 +169,7 @@ def get_workbench_analysis(
 @router.get("/{slug}/graph", response_model=GraphSnapshot)
 def get_graph(
     slug: str,
-    through_chapter: int = Query(default=1, ge=1, le=999),
+    through_chapter: int = Query(default=1, ge=1, le=2_147_483_647),
     session: Session = Depends(get_session),
 ) -> GraphSnapshot:
     work = session.scalar(select(Work).where(Work.slug == slug, Work.visibility == "public"))
@@ -182,7 +181,7 @@ def get_graph(
 @router.get("/{slug}/knowledge-graph", response_model=KnowledgeGraph)
 def get_knowledge_graph(
     slug: str,
-    through_chapter: int = Query(default=1, ge=1, le=999),
+    through_chapter: int = Query(default=1, ge=1, le=2_147_483_647),
     session: Session = Depends(get_session),
 ) -> KnowledgeGraph:
     work = session.scalar(select(Work).where(Work.slug == slug, Work.visibility == "public"))

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -37,9 +37,15 @@ def set_session_cookie(response: Response, user: User) -> None:
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 def register(
     request: RegisterRequest,
+    connection: Request,
     response: Response,
     session: Session = Depends(get_session),
 ) -> User:
+    from ..analysis_budget import account
+    from .points import limit
+
+    if get_settings().environment != "development":
+        limit(session, "register:" + connection.client.host, 10)
     email = request.email.lower()
     if session.scalar(select(User).where(User.email == email)) is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="该邮箱已经注册")
@@ -47,8 +53,7 @@ def register(
     user_count = session.scalar(select(func.count()).select_from(User)) or 0
     current_settings = get_settings()
     first_user_is_admin = (
-        current_settings.environment == "development"
-        or current_settings.first_user_admin
+        current_settings.environment == "development" or current_settings.first_user_admin
     )
     role = "admin" if first_user_is_admin and user_count == 0 else "user"
     user = User(
@@ -56,8 +61,12 @@ def register(
         display_name=request.display_name.strip(),
         password_hash=hash_password(request.password),
         role=role,
+        email_verified=current_settings.environment == "development"
+        and not current_settings.smtp_host,
     )
     session.add(user)
+    session.flush()
+    account(session, user)
     session.commit()
     session.refresh(user)
     set_session_cookie(response, user)

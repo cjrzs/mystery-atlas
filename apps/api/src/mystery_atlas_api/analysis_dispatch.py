@@ -5,13 +5,13 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event, Thread
 
 from fastapi import BackgroundTasks
-from sqlalchemy import or_, select, update
-from sqlalchemy.orm import Session
+from mystery_atlas_analyzer.recovery import reserve_recoveries
+from sqlalchemy import update
 
 from .config import Settings, get_settings
 from .models import AnalysisJob
@@ -19,47 +19,45 @@ from .models import AnalysisJob
 logger = logging.getLogger(__name__)
 
 
-def mark_stale_running_analyses(
-    session: Session,
-    *,
-    now: datetime | None = None,
-    stale_after_seconds: int = 300,
-) -> int:
-    current_time = now or datetime.now(UTC)
-    cutoff = current_time - timedelta(seconds=stale_after_seconds)
-    jobs = list(
-        session.scalars(
-            select(AnalysisJob).where(
-                AnalysisJob.status == "running",
-                or_(
-                    AnalysisJob.heartbeat_at < cutoff,
-                    AnalysisJob.heartbeat_at.is_(None)
-                    & (AnalysisJob.updated_at < cutoff),
-                ),
+def release_orphan_holds():
+    from datetime import timedelta
+
+    from mystery_atlas_analyzer.points import PointEntry, now, settle
+    from sqlalchemy import and_, or_, select
+
+    from .database import SessionLocal
+
+    with SessionLocal() as db:
+        expired = or_(
+            and_(
+                PointEntry.kind.in_(["chat", "metadata"]),
+                PointEntry.updated < now() - timedelta(minutes=30),
+            ),
+            and_(
+                PointEntry.kind.in_(["identity", "clues"]),
+                PointEntry.updated < now() - timedelta(hours=1),
+            ),
+            and_(
+                PointEntry.kind == "book",
+                or_(AnalysisJob.id.is_(None), AnalysisJob.status == "failed"),
+            ),
+        )
+        ids = list(
+            db.scalars(
+                select(PointEntry.id)
+                .outerjoin(AnalysisJob, AnalysisJob.id == PointEntry.reference)
+                .where(PointEntry.state == "held", expired)
+                .limit(100)
             )
         )
-    )
-    for job in jobs:
-        job.status = "failed"
-        job.error = "analysis worker heartbeat expired; resume from checkpoint"
-        job.stage_detail = "worker heartbeat expired"
-        job.current_call_id = None
-        job.content_idle_seconds = 0
-    return len(jobs)
+    for token in ids:
+        with SessionLocal.begin() as db:
+            settle(db, token, False)
 
 
 def recover_stale_running_analyses() -> int:
-    from .database import SessionLocal
-
-    with SessionLocal() as session:
-        recovered = mark_stale_running_analyses(session)
-        session.commit()
-    if recovered:
-        logger.warning(
-            "Marked %d analysis job(s) failed after heartbeat expiry",
-            recovered,
-        )
-    return recovered
+    release_orphan_holds()
+    return _dispatch_recoveries(get_settings(), include_waiting=False)
 
 
 def start_stale_analysis_watchdog(
@@ -103,6 +101,28 @@ def ai_analysis_configured(settings: Settings | None = None) -> bool:
 def _run_inline(job_id: str) -> None:
     from mystery_atlas_analyzer.runner import run_analysis_job
 
+    # An inline subprocess may outlive an API restart. Short model calls and
+    # CPU-only stages do not necessarily produce streaming heartbeats.
+    stopped = Event()
+
+    def keep_alive() -> None:
+        from .database import SessionLocal
+
+        while not stopped.wait(60):
+            try:
+                with SessionLocal.begin() as session:
+                    changed = session.execute(
+                        update(AnalysisJob)
+                        .where(AnalysisJob.id == job_id, AnalysisJob.status == "running")
+                        .values(heartbeat_at=datetime.now(UTC))
+                    )
+                    if not changed.rowcount:
+                        return
+            except Exception:
+                logger.exception("Could not refresh inline heartbeat for job %s", job_id)
+
+    heartbeat = Thread(target=keep_alive, daemon=True)
+    heartbeat.start()
     try:
         run_analysis_job(job_id)
     except Exception as exc:
@@ -113,6 +133,9 @@ def _run_inline(job_id: str) -> None:
             job_id,
             type(exc).__name__,
         )
+    finally:
+        stopped.set()
+        heartbeat.join(timeout=1)
 
 
 def _claim_inline_job(job_id: str) -> bool:
@@ -127,6 +150,7 @@ def _claim_inline_job(job_id: str) -> bool:
             )
             .values(
                 status="running",
+                heartbeat_at=datetime.now(UTC),
                 error=None,
             )
         )
@@ -140,14 +164,17 @@ def _fail_inline_launch(job_id: str) -> None:
     with SessionLocal() as session:
         session.execute(
             update(AnalysisJob)
-            .where(AnalysisJob.id == job_id)
+            .where(AnalysisJob.id == job_id, AnalysisJob.status == "running")
             .values(
                 status="failed",
-                stage="failed",
-                progress=0,
                 error="analysis worker process could not start",
             )
         )
+        from mystery_atlas_analyzer.points import PointEntry, settle
+        from sqlalchemy import select
+
+        token = session.scalar(select(PointEntry.id).where(PointEntry.active == "book:" + job_id))
+        settle(session, token, False)
         session.commit()
 
 
@@ -200,76 +227,29 @@ def _send_to_celery(job_id: str) -> None:
     app.send_task("analyzer.analyze_edition", args=[job_id])
 
 
-def _run_clue_refresh_inline(job_id: str) -> None:
-    from mystery_atlas_analyzer.runner import run_clue_refresh_job
+def _dispatch_clues(job_id, token, execution):
+    from mystery_atlas_analyzer.points import finish
+
+    from .database import engine
 
     try:
-        run_clue_refresh_job(job_id)
-    except Exception as exc:
-        logger.error(
-            "Clue refresh for job %s failed (%s)",
-            job_id,
-            type(exc).__name__,
-        )
+        if execution == "celery":
+            from mystery_atlas_analyzer.tasks import app
 
+            app.send_task("analyzer.refresh_clues", args=[job_id, token])
+        else:
+            from mystery_atlas_analyzer.runner import run_clue_refresh_job
 
-def _spawn_clue_refresh_inline(job_id: str) -> None:
-    project_root = Path(__file__).resolve().parents[4]
-    api_source = project_root / "apps" / "api" / "src"
-    analyzer_source = project_root / "workers" / "analyzer" / "src"
-    env = os.environ.copy()
-    env["PYTHONPATH"] = os.pathsep.join(
-        [
-            str(api_source),
-            str(analyzer_source),
-            env.get("PYTHONPATH", ""),
-        ]
-    ).rstrip(os.pathsep)
-    command = [
-        sys.executable,
-        "-c",
-        (
-            "import sys; "
-            "from mystery_atlas_api.analysis_dispatch import _run_clue_refresh_inline; "
-            "_run_clue_refresh_inline(sys.argv[1])"
-        ),
-        job_id,
-    ]
-    process_options: dict[str, object] = {
-        "cwd": project_root,
-        "env": env,
-        "stdin": subprocess.DEVNULL,
-        "stdout": subprocess.DEVNULL,
-        "stderr": subprocess.DEVNULL,
-    }
-    if os.name == "nt":
-        process_options["creationflags"] = subprocess.CREATE_NO_WINDOW
-    else:
-        process_options["start_new_session"] = True
-    try:
-        subprocess.Popen(command, **process_options)
+            run_clue_refresh_job(job_id, billing_id=token)
     except Exception:
-        logger.error("Could not start clue refresh worker for job %s", job_id)
+        finish(engine, token)
+        logger.error("Clue refresh failed for %s", job_id)
 
 
-def _send_clue_refresh_to_celery(job_id: str) -> None:
-    from mystery_atlas_analyzer.tasks import app
-
-    app.send_task("analyzer.refresh_clues", args=[job_id])
-
-
-def schedule_clue_refresh(
-    job: AnalysisJob,
-    background_tasks: BackgroundTasks,
-    settings: Settings | None = None,
-) -> str:
-    current = settings or get_settings()
-    if not ai_analysis_configured(current):
+def schedule_clue_refresh(job, background_tasks, settings, *, token):
+    if not ai_analysis_configured(settings):
         return "waiting_configuration"
-    if current.analysis_execution == "celery":
-        background_tasks.add_task(_send_clue_refresh_to_celery, job.id)
-    else:
-        background_tasks.add_task(_spawn_clue_refresh_inline, job.id)
+    background_tasks.add_task(_dispatch_clues, job.id, token, settings.analysis_execution)
     return "queued"
 
 
@@ -293,10 +273,7 @@ def schedule_analysis(
         if not resume:
             job.stage = "waiting_for_ai_configuration"
             job.progress = 0
-        job.error = (
-            "Configure MYSTERY_ATLAS_AI_BASE_URL and "
-            "MYSTERY_ATLAS_AI_READING_MODEL"
-        )
+        job.error = "Configure MYSTERY_ATLAS_AI_BASE_URL and MYSTERY_ATLAS_AI_READING_MODEL"
         return job.status
 
     _reset_runtime_telemetry(job)
@@ -313,28 +290,17 @@ def schedule_analysis(
 
 
 def resume_waiting_analyses(settings: Settings | None = None) -> int:
-    current = settings or get_settings()
-    if not ai_analysis_configured(current):
-        return 0
+    return _dispatch_recoveries(settings or get_settings(), include_waiting=True)
 
-    from .database import SessionLocal
 
-    resumable_statuses = ["waiting_configuration", "queued"]
-    with SessionLocal() as session:
-        jobs = list(
-            session.scalars(
-                select(AnalysisJob).where(
-                    AnalysisJob.status.in_(resumable_statuses)
-                )
-            )
-        )
-        job_ids = [job.id for job in jobs]
-        for job in jobs:
-            _reset_runtime_telemetry(job)
-            job.status = "queued"
-            job.error = None
-        session.commit()
+def _dispatch_recoveries(current: Settings, *, include_waiting: bool) -> int:
+    from .database import engine
 
+    job_ids = reserve_recoveries(
+        engine,
+        include_waiting=include_waiting and ai_analysis_configured(current),
+        celery=current.analysis_execution == "celery",
+    )
     target = _send_to_celery if current.analysis_execution == "celery" else _spawn_inline
     for job_id in job_ids:
         Thread(
@@ -358,7 +324,12 @@ def dispatch_identity_refresh(job_id: str, token: str, execution: str) -> None:
         else:
             run_identity_refresh_job(job_id, token)
     except Exception:
-        logger.exception("Identity refresh failed for job %s", job_id)
+        from mystery_atlas_analyzer.points import finish
+
+        from .database import engine
+
+        finish(engine, token)
+        logger.error("Identity refresh failed for job %s", job_id)
         try:
             SQLAlchemyAnalysisRepository(get_settings().database_url).finish_identity_refresh(
                 job_id, token, None, {}

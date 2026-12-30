@@ -51,6 +51,11 @@ def checkpoint_has_data(checkpoint: AnalysisCheckpoint) -> bool:
 def can_retry_from_checkpoint(job: AnalysisJob) -> bool:
     if job.status not in {"failed", "waiting_configuration"}:
         return False
+    summary = job.result_summary
+    manifest = summary.get("checkpoint") if isinstance(summary, dict) else None
+    if isinstance(manifest, dict) and "item_counts" in manifest:
+        # The worker validates the manifest and every row before making a request.
+        return True
     stage = failed_stage(job)
     if stage in {
         "source_validation",
@@ -124,10 +129,13 @@ def analysis_retry_hint(
 
 
 def identity_status(job: AnalysisJob) -> str:
+    raw = job.result_summary if isinstance(job.result_summary, dict) else {}
+    return identity_refresh_status(raw.get("identity_refresh"))
+
+
+def identity_refresh_status(state: object) -> str:
     from time import time
 
-    raw = job.result_summary if isinstance(job.result_summary, dict) else {}
-    state = raw.get("identity_refresh")
     if not isinstance(state, dict):
         return ""
     if state.get("status") == "running":

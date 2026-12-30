@@ -5,6 +5,7 @@ description = "Background analysis pipeline for Mystery Atlas"
 requires-python = ">=3.12"
 dependencies = [
   "celery[redis]>=5.5,<6",
+  "cryptography>=45",
   "pydantic>=2.11,<3",
   "pydantic-settings>=2.10,<3",
   "sqlalchemy>=2.0,<3",

@@ -2,6 +2,7 @@
 
 from mystery_atlas_analyzer.contracts import BookAnalysis
 from mystery_atlas_analyzer.knowledge import KnowledgeGraph, knowledge_graph
+from mystery_atlas_analyzer.relations import fold_relations
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -39,8 +40,19 @@ def graph_data(work: Work, through_chapter: int, session: Session) -> KnowledgeG
     ):
         try:
             graph = KnowledgeGraph.model_validate(stored)
+            people = {n.id: n.name for n in graph.nodes if n.category == "person"}
+            ties, other = [], []
+            for edge in graph.edges:
+                if edge.source in people and edge.target in people:
+                    ties.append(edge)
+                else:
+                    other.append(edge)
             return graph.model_copy(
-                update={"work_slug": work.slug, "through_chapter": through_chapter}
+                update={
+                    "work_slug": work.slug,
+                    "through_chapter": through_chapter,
+                    "edges": [*fold_relations(ties, through_chapter, people), *other],
+                }
             )
         except ValidationError:
             pass

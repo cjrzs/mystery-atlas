@@ -5,6 +5,7 @@ import logging
 import re
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -13,6 +14,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ValidationError
 
+from .book_budget import MAX_OUTPUT
+from .points import Meter
 from .contracts import ResponseT
 from .deepseek import options, usage_record
 
@@ -259,6 +262,7 @@ class OpenAICompatibleAdapter:
     progress_interval_seconds: int = 15
     records: list[dict[str, Any]] = field(default_factory=list, compare=False)
     progress_callback: Callable[[AIRequestProgress], None] | None = None
+    budget: Meter | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if not self.base_url:
@@ -281,6 +285,7 @@ class OpenAICompatibleAdapter:
         if not model:
             raise ModelConfigurationError(f"no model configured for {task}")
 
+        capped = self.budget is not None or model in {"deepseek-flash", "deepseek-v4.1-flash"}
         schema = response_model.model_json_schema()
         schema_json = json.dumps(schema, ensure_ascii=False)
         repair_context = ""
@@ -289,7 +294,6 @@ class OpenAICompatibleAdapter:
         for attempt in range(1, self.attempts + 1):
             generation_options = options(model, task, temperature)
             thinking_mode = generation_options.get("reasoning_effort") or generation_options.get("thinking", {}).get("type", "default")
-            wall_start = time.time()
             body = json.dumps(
                 {
                     "model": model,
@@ -311,34 +315,16 @@ class OpenAICompatibleAdapter:
                     **generation_options,
                     "response_format": {"type": "json_object"},
                     "stream": True,
-                    **({"max_tokens": 49152} if model=="deepseek-flash" else {}),
+                    **({"max_tokens": MAX_OUTPUT} if capped else {}),
                     **({"stream_options": {"include_usage": True}}
                        if model.startswith("deepseek") else {}),
                 },
                 ensure_ascii=False,
             ).encode("utf-8")
-            started_at = time.perf_counter()
-            logger.info(
-                "AI request started call_id=%s job_id=%s work_id=%s "
-                "edition_id=%s task=%s model=%s attempt=%d/%d endpoint=%s "
-                "request_bytes=%d prompt_chars=%d schema_chars=%d "
-                "max_tokens=%s thinking=%s",
-                call_id,
-                self.job_id or "unknown",
-                self.work_id or "unknown",
-                self.edition_id or "unknown",
-                task,
-                model,
-                attempt,
-                self.attempts,
-                self.endpoint,
-                len(body),
-                len(prompt),
-                len(schema_json),
-                49152 if model=="deepseek-flash" else "unset",
-                thinking_mode,
-            )
-            headers = {"Content-Type": "application/json"}
+            headers = {
+                "Content-Type": "application/json",
+                "User-Agent": "mystery-atlas/1.0",
+            }
             if self.api_key:
                 headers["Authorization"] = f"Bearer {self.api_key}"
             request = Request(
@@ -377,22 +363,55 @@ class OpenAICompatibleAdapter:
                             )
                         )
 
-                with urlopen(request, timeout=self.timeout_seconds) as response:
-                    stream_result = _read_stream_content(
-                        response,
-                        content_idle_timeout_seconds=(
-                            self.content_idle_timeout_seconds
-                        ),
-                        progress_interval_seconds=(
-                            self.progress_interval_seconds
-                        ),
-                        on_progress=report_stream_progress,
+                reservation = (
+                    self.budget.attempt(self.base_url, model, len(body))
+                    if self.budget else nullcontext({})
+                )
+                with reservation as record:
+                    started_at = time.perf_counter()
+                    wall_start = time.time()
+                    logger.info(
+                        "AI request started call_id=%s job_id=%s work_id=%s "
+                        "edition_id=%s task=%s model=%s attempt=%d/%d endpoint=%s "
+                        "request_bytes=%d prompt_chars=%d schema_chars=%d "
+                        "max_tokens=%s thinking=%s",
+                        call_id,
+                        self.job_id or "unknown",
+                        self.work_id or "unknown",
+                        self.edition_id or "unknown",
+                        task,
+                        model,
+                        attempt,
+                        self.attempts,
+                        self.endpoint,
+                        len(body),
+                        len(prompt),
+                        len(schema_json),
+                        MAX_OUTPUT if capped else "unset",
+                        thinking_mode,
                     )
-                content = stream_result.content
-                elapsed_ms = round((time.perf_counter() - started_at) * 1000)
-                self.records.append({**usage_record(self.base_url,task,model,thinking_mode,
-                    stream_result.usage,elapsed_ms,wall_start),
-                    "response_model":stream_result.response_model,"finish":stream_result.finish_reason})
+                    try:
+                        with urlopen(request, timeout=self.timeout_seconds) as response:
+                            stream_result = _read_stream_content(
+                                response,
+                                content_idle_timeout_seconds=self.content_idle_timeout_seconds,
+                                progress_interval_seconds=self.progress_interval_seconds,
+                                on_progress=report_stream_progress,
+                            )
+                    except ModelOutputTruncatedError as exc:
+                        elapsed_ms = round((time.perf_counter() - started_at) * 1000)
+                        record.update(usage_record(self.base_url, task, model, thinking_mode,
+                                                   getattr(exc, "usage", {}), elapsed_ms, wall_start))
+                        record.update(response_model=getattr(exc, "response_model", ""), finish="length")
+                        self.records.append(record)
+                        raise
+                    content = stream_result.content
+                    elapsed_ms = round((time.perf_counter() - started_at) * 1000)
+                    record.update(usage_record(self.base_url, task, model, thinking_mode,
+                                               stream_result.usage, elapsed_ms, wall_start))
+                    record.update(response_model=stream_result.response_model,
+                                  finish=stream_result.finish_reason)
+                    self.records.append(record)
                 result = response_model.model_validate(_extract_json(content))
                 logger.info(
                     "AI request completed call_id=%s task=%s model=%s "
@@ -429,10 +448,6 @@ class OpenAICompatibleAdapter:
                 last_error = exc
                 elapsed_ms = round((time.perf_counter() - started_at) * 1000)
                 truncated = isinstance(exc, ModelOutputTruncatedError)
-                if truncated:
-                    self.records.append({**usage_record(self.base_url,task,model,thinking_mode,
-                        getattr(exc,"usage",{}),elapsed_ms,wall_start),
-                        "response_model":getattr(exc,"response_model",""),"finish":"length"})
                 content_idle = isinstance(exc, ModelContentIdleError)
                 adaptive_content_task = task in ADAPTIVE_CONTENT_TASKS
                 if isinstance(exc, HTTPError):

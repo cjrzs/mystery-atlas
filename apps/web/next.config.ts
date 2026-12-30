@@ -8,6 +8,8 @@ const nextConfig: NextConfig = {
   devIndicators: false,
   experimental: {
     turbopackPluginRuntimeStrategy: "workerThreads",
+    proxyClientMaxBodySize: "10gb",
+    proxyTimeout: 300_000,
   },
   async rewrites() {
     return [

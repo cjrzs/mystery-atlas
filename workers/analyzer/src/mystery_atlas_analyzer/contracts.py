@@ -562,6 +562,11 @@ class IdentityLink(BaseModel):
 
 
 class AnalysisCheckpoint(BaseModel):
+    part_batches: dict[str, PartSynthesis] = Field(default_factory=dict)
+    part_splits: set[str] = Field(default_factory=set)
+    editorial_batches: dict[str, BookEditorial] = Field(default_factory=dict)
+    preserved_claim_batches: set[str] = Field(default_factory=set)
+    revelations: list[IdentityLink] | None = None
     identity_links: list[IdentityLink] | None = None
     case_recheck: ReviewResult | None = None
     engine_key: str = ""

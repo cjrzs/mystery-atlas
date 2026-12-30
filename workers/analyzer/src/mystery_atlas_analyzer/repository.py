@@ -10,6 +10,8 @@ from uuid import NAMESPACE_URL, uuid5
 from sqlalchemy import MetaData, Table, create_engine, delete, insert, or_, select, update
 from sqlalchemy.engine import Engine
 
+from . import checkpoint_store
+from .points import close_in_transaction
 from .clues import is_clue_lifecycle, is_raw_citation_evidence
 from .contracts import (
     AnalysisCheckpoint,
@@ -91,6 +93,9 @@ class SQLAlchemyAnalysisRepository:
             raise ValueError("database_url or engine is required")
         self.engine = engine or create_engine(str(database_url), pool_pre_ping=True)
         self.metadata = MetaData()
+        self.billing_token: str | None = None
+        self._previous: dict[str, AnalysisCheckpoint] = {}
+        self._summary_metadata: dict[str, dict] = {}
         self.metadata.reflect(bind=self.engine)
         missing = self.REQUIRED_TABLES.difference(self.metadata.tables)
         if missing:
@@ -168,11 +173,19 @@ class SQLAlchemyAnalysisRepository:
             if isinstance(result_summary, dict)
             else None
         )
-        checkpoint = (
-            AnalysisCheckpoint.model_validate(checkpoint_payload)
-            if isinstance(checkpoint_payload, dict)
-            else AnalysisCheckpoint()
-        )
+        if isinstance(result_summary, dict):
+            self._summary_metadata[job_id] = {
+                k: v for k, v in result_summary.items() if k != "checkpoint"
+            }
+        if isinstance(checkpoint_payload, dict) and "item_counts" in checkpoint_payload:
+            with self.engine.connect() as conn:
+                checkpoint = checkpoint_store.read_incremental(
+                    conn, self.table(checkpoint_store.TABLE), job_id, checkpoint_payload
+                )
+            self._previous[job_id] = checkpoint
+        else:
+            self._previous.pop(job_id, None)
+            checkpoint = AnalysisCheckpoint.model_validate(checkpoint_payload or {})
         return LoadedJob(
             job_id=job_id,
             track=str(job["track"]),
@@ -191,6 +204,14 @@ class SQLAlchemyAnalysisRepository:
         checkpoint: AnalysisCheckpoint,
     ) -> None:
         jobs = self.table("analysis_jobs")
+        if job_id in self._previous or len(checkpoint.chapters) + len(checkpoint.chapter_work) >= 128:
+            with self.engine.begin() as connection:
+                checkpoint_store.save_incremental(
+                    connection, jobs, self.table(checkpoint_store.TABLE), job_id, checkpoint,
+                    self._previous.get(job_id), self._summary_metadata.get(job_id, {}),
+                )
+            self._previous[job_id] = checkpoint
+            return
         with self.engine.begin() as connection:
             current = connection.execute(
                 select(jobs.c.result_summary).where(jobs.c.id == job_id)
@@ -521,6 +542,7 @@ class SQLAlchemyAnalysisRepository:
                     "first_chapter": r.first_chapter,
                     "status": r.status if r.status != "uncertain" else "inferred",
                     "evidence": next((q.excerpt for q in r.citations if q.verified), ""),
+                    "records": [note.model_dump(mode="json") for note in r.records],
                 }
                 for r in cast.relations
             ],
@@ -551,7 +573,7 @@ class SQLAlchemyAnalysisRepository:
         }
         with self.engine.begin() as connection:
             job = connection.execute(
-                select(jobs).where(jobs.c.id == job_id)
+                select(jobs.c.work_id, jobs.c.edition_id, jobs.c.track).where(jobs.c.id == job_id)
             ).mappings().one_or_none()
             if job is None:
                 raise LookupError(f"analysis job {job_id} does not exist")
@@ -749,15 +771,23 @@ class SQLAlchemyAnalysisRepository:
                 .where(works.c.id == report.work_id)
                 .values(**work_values)
             )
-            result_payload = report.model_dump(mode="json")
-            result_payload["persistence"] = counts
+            result_payload = report.model_dump(mode="json") if len(report.chapters) < 128 else None
+            graph = None
             if report.chapters:
                 graph = knowledge_graph(
                     str(current_work["slug"]),
                     max(ch.chapter_number for ch in report.chapters),
                     report,
                 )
-                result_payload["knowledge_graph"] = graph.model_dump(mode="json")
+            if result_payload is not None:
+                result_payload["persistence"] = counts
+                if graph is not None:
+                    result_payload["knowledge_graph"] = graph.model_dump(mode="json")
+            else:
+                result_payload = checkpoint_store.report_value(connection, report, graph, counts)
+            if checkpoint_store.TABLE in self.metadata.tables:
+                items = self.table(checkpoint_store.TABLE)
+                connection.execute(delete(items).where(items.c.job_id == job_id))
             connection.execute(
                 update(jobs)
                 .where(jobs.c.id == job_id)
@@ -769,6 +799,9 @@ class SQLAlchemyAnalysisRepository:
                     result_summary=result_payload,
                 )
             )
+            close_in_transaction(connection,self.billing_token,True)
+        self._previous.pop(job_id, None)
+        self._summary_metadata.pop(job_id, None)
         return counts
 
     @staticmethod
@@ -1095,6 +1128,7 @@ class SQLAlchemyAnalysisRepository:
                 .where(jobs.c.id == job_id)
                 .values(result_summary=result_payload)
             )
+            close_in_transaction(connection,self.billing_token,True)
         return counts
 
     def finish_identity_refresh(
@@ -1220,4 +1254,5 @@ class SQLAlchemyAnalysisRepository:
                 "finished_at": datetime.now(UTC).isoformat(),
             }
             conn.execute(update(jobs).where(jobs.c.id == job_id).values(result_summary=raw))
+            close_in_transaction(conn,self.billing_token,report is not None)
         return counts

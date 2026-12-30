@@ -1,14 +1,10 @@
 from collections.abc import Generator
 
+from mystery_atlas_analyzer.account_tables import Base as Base
 from sqlalchemy import create_engine, inspect, text
-from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
 from .config import get_settings
-
-
-class Base(DeclarativeBase):
-    pass
-
 
 settings = get_settings()
 connect_args = {"check_same_thread": False} if settings.database_url.startswith("sqlite") else {}
@@ -51,6 +47,7 @@ def ensure_development_columns() -> None:
             "revision": "INTEGER NOT NULL DEFAULT 1",
         },
         "book_imports": {
+            "analysis_estimate": "JSON",
             "visibility": "VARCHAR(20) NOT NULL DEFAULT 'pending'",
             "detected_author": "VARCHAR(300)",
             "detected_tags": "JSON NOT NULL DEFAULT '[]'",
@@ -67,6 +64,7 @@ def ensure_development_columns() -> None:
             "kind": "VARCHAR(32) NOT NULL DEFAULT 'private_upload'",
         },
         "analysis_jobs": {
+            "budget_micro_cny": "INTEGER",
             "heartbeat_at": "DATETIME",
             "current_call_id": "VARCHAR(36)",
             "stage_detail": "VARCHAR(300)",

@@ -130,6 +130,7 @@ def test_deepseek_v4_request_disables_thinking_for_bulk_json(monkeypatch) -> Non
 
     def fake_urlopen(request, timeout):
         del timeout
+        assert request.get_header("User-agent") == "mystery-atlas/1.0"
         captured["payload"] = json.loads(request.data)
         return FakeResponse()
 

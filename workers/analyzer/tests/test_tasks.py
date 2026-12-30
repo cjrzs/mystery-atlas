@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from threading import Thread
 
 from mystery_atlas_analyzer import tasks
@@ -7,6 +8,7 @@ from mystery_atlas_analyzer.contracts import AnalysisProgress
 def test_analyze_edition_passes_task_id_to_threaded_progress_updates(
     monkeypatch,
 ) -> None:
+    monkeypatch.setattr(tasks, "claim_queued", lambda *_: nullcontext(True))
     reported_task_ids: list[str | None] = []
 
     def update_state(

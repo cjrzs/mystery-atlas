@@ -1,6 +1,9 @@
+import hashlib
 import re
 import threading
 import time
+from dataclasses import replace
+from urllib.error import HTTPError
 
 import pytest
 
@@ -1379,7 +1382,7 @@ def test_pipeline_resumes_from_last_checkpoint_after_book_synthesis_failure() ->
     report = analyze_book(
         book,
         resumed_adapter,
-        PipelineConfig(reading_model="reading"),
+        PipelineConfig(reading_model="another", truth_model="new-auditor"),
         checkpoint=checkpoints[-1],
         on_progress=resumed_progress.append,
     )
@@ -1391,6 +1394,71 @@ def test_pipeline_resumes_from_last_checkpoint_after_book_synthesis_failure() ->
     ]
     assert resumed_progress[0].stage == "book_synthesis"
     assert report.synthesis.overview == "The key exposes the false account."
+
+
+def test_legacy_checkpoint_migrates_after_model_switch_without_repeating_chapters():
+    book = BookInput(
+        work_id="w", edition_id="e", title="T", author="A",
+        chapters=[SourceChapter(number=i, title=str(i), text=str(i)) for i in (1, 2, 3)],
+    )
+    config = PipelineConfig(reading_model="old", truth_model="old", max_concurrency=2)
+    legacy = hashlib.sha256(
+        (pipeline.VERSION + repr(config) + book.model_dump_json()).encode()
+    ).hexdigest()
+    old = AnalysisCheckpoint(
+        engine_key=legacy, calls=[{"model": "old"}],
+        chapters=[chapter_analysis(i, str(i), str(i)) for i in (1, 3)],
+    )
+    saved = []
+    adapter = StaticModelAdapter({})
+    with pytest.raises(ModelResponseError):
+        analyze_book(
+            book, adapter, replace(config, reading_model="deepseek-v4.1-flash", truth_model="new"),
+            checkpoint=old, on_checkpoint=saved.append,
+        )
+    assert adapter.calls == ["segment_analysis"]
+    assert set(saved[-1].chapter_work) == {"2"}
+    assert saved[-1].chapters == old.chapters
+    assert saved[-1].calls == old.calls
+    assert saved[-1].engine_key.startswith("source-v1:")
+    assert old.engine_key == legacy
+    assert pipeline._resume_key(book, replace(config, max_concurrency=1), saved[-1]) == saved[-1].engine_key
+    book.chapters[0].text = "changed"
+    for cp in (old, saved[-1]):
+        writes = []
+        with pytest.raises(ValueError, match="保留原断点"):
+            analyze_book(book, adapter, config, checkpoint=cp, on_checkpoint=writes.append)
+        assert not writes
+    assert adapter.calls == ["segment_analysis"]
+
+
+def test_access_denied_stops_dispatch_and_saves_in_flight_success():
+    release = threading.Event()
+
+    class Denied:
+        calls = 0
+
+        def generate(self, *, prompt, **kwargs):
+            self.calls += 1
+            if "Chapter: 1 -" in prompt:
+                assert release.wait(5)
+                time.sleep(0.05)
+                return chapter_analysis(1, "one", "one")
+            if "Chapter: 4 -" in prompt:
+                release.set()
+            raise ModelResponseError("403") from HTTPError("url", 403, "Forbidden", {}, None)
+
+    adapter = Denied()
+    book = BookInput(
+        work_id="w", edition_id="e", title="T", author="A",
+        chapters=[SourceChapter(number=i, title=str(i), text="one") for i in range(1, 51)],
+    )
+    saved = []
+    with pytest.raises(ModelResponseError, match="403"):
+        analyze_book(book, adapter, PipelineConfig(reading_model="m", max_concurrency=2),
+                     on_checkpoint=saved.append)
+    assert adapter.calls == 4
+    assert [c.chapter_number for c in saved[-1].chapters] == [1]
 
 
 def test_pipeline_checkpoints_successful_concurrent_chapters_before_failing() -> None:
@@ -1848,7 +1916,7 @@ def test_multisegment_chapter_resumes_segments_and_completed_field_groups() -> N
     report = analyze_book(
         book,
         adapter,
-        config,
+        replace(config, reading_model="new-model", truth_model="new-auditor"),
         checkpoint=checkpoints[-1],
         on_checkpoint=checkpoints.append,
     )

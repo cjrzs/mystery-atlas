@@ -6,15 +6,15 @@ from mystery_atlas_analyzer.clues import (
     project_clue_for_chapter,
 )
 from mystery_atlas_analyzer.identities import key as name_key
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import Integer, column, func, select, true
+from sqlalchemy.orm import Session, defer
 
 from .analysis_retry import (
     analysis_retry_hint,
     can_manage_analysis,
     can_restart_from_beginning,
     can_retry_from_checkpoint,
-    identity_status,
+    identity_refresh_status,
 )
 from .knowledge import completed_job
 from .models import (
@@ -187,21 +187,24 @@ def workbench_analysis(
 ) -> WorkbenchAnalysisResponse:
     job = session.scalar(
         select(AnalysisJob)
+        .options(defer(AnalysisJob.result_summary))
         .where(AnalysisJob.work_id == work.id)
         .order_by(AnalysisJob.created_at.desc())
         .limit(1)
     )
-    snapshots = list(
-        session.scalars(
-            select(ChapterSnapshot)
-            .where(
-                ChapterSnapshot.work_id == work.id,
-                ChapterSnapshot.chapter <= through_chapter,
-            )
-            .order_by(ChapterSnapshot.chapter)
-        )
+    # Graph and timeline are cumulative. Earlier snapshots only provide summaries.
+    visible = (
+        ChapterSnapshot.work_id == work.id,
+        ChapterSnapshot.chapter <= through_chapter,
     )
-    latest_snapshot = snapshots[-1] if snapshots else None
+    snapshots = session.execute(
+        select(ChapterSnapshot.chapter, ChapterSnapshot.summary)
+        .where(*visible)
+        .order_by(ChapterSnapshot.chapter)
+    ).all()
+    latest_snapshot = session.scalar(
+        select(ChapterSnapshot).where(*visible).order_by(ChapterSnapshot.chapter.desc()).limit(1)
+    )
     timeline_payload = latest_snapshot.timeline_payload if latest_snapshot else []
     timeline = [
         WorkbenchTimelineEvent.model_validate(item)
@@ -216,18 +219,20 @@ def workbench_analysis(
             for ref in item.get("citations") or []
         )
     ]
-    all_work_evidence = list(
-        session.scalars(
-            select(Evidence)
-            .where(Evidence.work_id == work.id)
-            .order_by(Evidence.first_chapter, Evidence.created_at)
-        )
+    # Legacy works without distilled clues still fall back to non-citation evidence.
+    distilled = Evidence.lifecycle["role"].as_string() == "clue"
+    has_clues = session.scalar(
+        select(Evidence.id).where(Evidence.work_id == work.id, distilled).limit(1)
     )
-    selected_clues = [
-        item
-        for item in select_work_clues(all_work_evidence)
-        if item.first_chapter <= through_chapter
-    ]
+    evidence_query = select(Evidence).where(
+        Evidence.work_id == work.id, Evidence.first_chapter <= through_chapter
+    )
+    if has_clues is not None:
+        evidence_query = evidence_query.where(distilled)
+    visible_evidence = list(
+        session.scalars(evidence_query.order_by(Evidence.first_chapter, Evidence.created_at))
+    )
+    selected_clues = select_work_clues(visible_evidence)
     graph = graph_for_work(work, through_chapter, session, snapshot=latest_snapshot)
     payload = latest_snapshot.graph_payload if latest_snapshot else {}
     names = (
@@ -249,23 +254,46 @@ def workbench_analysis(
         if job and job.status == "completed" and job.track == "full"
         else completed_job(session, work.id)
     )
-    completed_chapters = (
-        (completed.result_summary or {}).get("chapters")
-        if completed and isinstance(completed.result_summary, dict)
-        else None
-    )
-    max_report_chapter = (
-        max(
-            (
-                int(ch["chapter_number"])
-                for ch in completed_chapters
-                if isinstance(ch, dict) and isinstance(ch.get("chapter_number"), int)
-            ),
-            default=0,
+    max_report_chapter = 0
+    metrics = {}
+    if completed:
+        if session.get_bind().dialect.name == "postgresql":
+            # Leave the full report and knowledge graph in PostgreSQL.
+            report = AnalysisJob.result_summary
+            chapters = (
+                func.json_to_recordset(report["chapters"])
+                .table_valued(column("chapter_number", Integer))
+                .render_derived(with_types=True)
+            )
+            max_report_chapter = (
+                session.scalar(
+                    select(func.max(chapters.c.chapter_number))
+                    .select_from(AnalysisJob)
+                    .join(chapters, true())
+                    .where(AnalysisJob.id == completed.id)
+                )
+                or 0
+            )
+            metrics = (
+                session.scalar(select(report["engine"]).where(AnalysisJob.id == completed.id))
+                or {}
+            )
+        else:
+            summary = completed.result_summary or {}
+            metrics = summary.get("engine") or {}
+            max_report_chapter = max(
+                (
+                    ch["chapter_number"]
+                    for ch in summary.get("chapters") or []
+                    if isinstance(ch, dict) and isinstance(ch.get("chapter_number"), int)
+                ),
+                default=0,
+            )
+    refresh = None
+    if job and permitted:
+        refresh = session.scalar(
+            select(AnalysisJob.result_summary["identity_refresh"]).where(AnalysisJob.id == job.id)
         )
-        if isinstance(completed_chapters, list)
-        else 0
-    )
     max_chapter = max(max_snapshot_chapter, max_report_chapter)
     full_book = max_chapter > 0 and through_chapter >= max_chapter
 
@@ -353,7 +381,6 @@ def workbench_analysis(
                 )
             )
 
-    metrics = (completed.result_summary or {}).get("engine") or {} if completed else {}
     return WorkbenchAnalysisResponse(
         engine={
             k: metrics[k]
@@ -368,13 +395,13 @@ def workbench_analysis(
             if k in metrics
         },
         person_aliases=payload.get("aliases", {}) if names is not None else {},
-        identity_status=identity_status(job) if job and permitted else "",
+        identity_status=identity_refresh_status(refresh),
         can_refresh_identities=bool(
             permitted
             and job
             and job.status == "completed"
             and job.track == "full"
-            and completed_chapters
+            and max_report_chapter
         ),
         can_reanalyze=bool(permitted and job and job.status == "completed"),
         work_id=work.id,

@@ -2,10 +2,10 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, s
 from sqlalchemy import select
 from sqlalchemy.orm import Session, defer
 
+from ..analysis_budget import fund_book
 from ..analysis_dispatch import schedule_analysis
 from ..analysis_retry import can_manage_analysis, can_retry_from_checkpoint
 from ..analysis_views import workbench_analysis
-from ..config import get_settings
 from ..database import get_session
 from ..knowledge import KnowledgeGraph, graph_data
 from ..models import AnalysisJob, BookImport, Edition, PrivateLibraryBook, User, Work
@@ -162,7 +162,7 @@ def get_private_reader_chapter(
 @router.get("/{item_id}/analysis", response_model=WorkbenchAnalysisResponse)
 def get_private_analysis(
     item_id: str,
-    through_chapter: int = Query(default=1, ge=1, le=999),
+    through_chapter: int = Query(default=1, ge=1, le=2_147_483_647),
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ) -> WorkbenchAnalysisResponse:
@@ -214,7 +214,7 @@ def retry_private_analysis(
     schedule_analysis(
         job,
         background_tasks,
-        get_settings(),
+        fund_book(session,user,job),
         resume=True,
     )
     session.commit()
@@ -255,7 +255,7 @@ def delete_library_record(
 @router.get("/{item_id}/knowledge-graph", response_model=KnowledgeGraph)
 def get_private_knowledge_graph(
     item_id: str,
-    through_chapter: int = Query(default=1, ge=1, le=999),
+    through_chapter: int = Query(default=1, ge=1, le=2_147_483_647),
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ) -> KnowledgeGraph:

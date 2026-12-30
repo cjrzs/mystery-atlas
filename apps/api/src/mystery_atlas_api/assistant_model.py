@@ -1,6 +1,7 @@
 """Stream grounded claims. Raw provider output and reasoning never reach the browser."""
 
 import asyncio
+import time
 import json
 import logging
 import re
@@ -11,7 +12,7 @@ from typing import Literal
 
 import httpx
 from mystery_atlas_analyzer.contracts import BookAnalysis
-from mystery_atlas_analyzer.deepseek import options
+from mystery_atlas_analyzer.deepseek import options, usage_record
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import assistant_quantities as quantities
@@ -82,6 +83,10 @@ async def generate(
     client: httpx.AsyncClient, settings: Settings, prompt: str, data: dict, limit: int
 ) -> AsyncIterator[str]:
     model = settings.ai_reading_model
+    meter=getattr(settings,"_point_meter",None)
+    if meter:
+        await asyncio.to_thread(meter.check)
+    started=time.time()
     body = {
         "model": model,
         "stream": True,
@@ -95,6 +100,9 @@ async def generate(
         ],
         **options(model, "reader_assistant", 0.0),
     }
+    if meter:
+        body["stream_options"]={"include_usage":True}
+    usage={}
     async with client.stream(
         "POST", settings.ai_base_url.rstrip("/") + "/chat/completions", json=body
     ) as response:
@@ -104,8 +112,14 @@ async def generate(
                 continue
             payload = line[5:].strip()
             if payload == "[DONE]":
+                if meter:
+                    record=usage_record(settings.ai_base_url,"assistant",model,"disabled",usage,
+                        round((time.time()-started)*1000),started)
+                    await asyncio.to_thread(meter.add,record)
                 return
             frame = json.loads(payload)
+            if isinstance(frame.get("usage"),dict):
+                usage=frame["usage"]
             if "error" in frame:
                 raise ValueError("provider error")
             for choice in frame.get("choices", []):

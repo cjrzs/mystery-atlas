@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { BookUp, ChevronDown, FolderLock, LogOut, UserRound, Wrench } from "lucide-react";
+import { Wallet, BookUp, ChevronDown, FolderLock, LogOut, UserRound, Wrench } from "lucide-react";
 import { apiRequest, AUTH_REQUIRED_EVENT, type CurrentUser } from "@/lib/api";
 import { cn } from "@/lib/cn";
 
@@ -193,6 +193,9 @@ export function AccountButton({ compact = false }: { compact?: boolean }) {
             <div className="truncate text-xs text-ink-muted">{user.email}</div>
           </div>
           <div className="p-1.5 space-y-0.5">
+            <Link href="/points" onClick={()=>setOpen(false)} className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium hover:bg-teal-archive hover:text-white">
+              <Wallet size={14}/><span>点数与模型</span>
+            </Link>
             <Link
               href="/?scope=private"
               onClick={() => setOpen(false)}

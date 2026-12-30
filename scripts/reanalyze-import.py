@@ -14,6 +14,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "workers" / "analyzer" / "src"))
 
 from mystery_atlas_analyzer.runner import run_analysis_job  # noqa: E402
 from mystery_atlas_analyzer.settings import AnalyzerSettings  # noqa: E402
+from mystery_atlas_api.analysis_budget import estimate_chapters  # noqa: E402
 from mystery_atlas_api.database import SessionLocal  # noqa: E402
 from mystery_atlas_api.models import (  # noqa: E402
     AnalysisJob,
@@ -40,6 +41,8 @@ def reparse_import(import_id: str) -> str:
         if not parsed.chapters:
             raise ValueError("source parser returned no mainline chapters")
 
+        estimate = estimate_chapters(parsed.chapters)
+        book_import.analysis_estimate = estimate.summary()
         session.execute(
             delete(Chapter).where(Chapter.edition_id == book_import.edition_id)
         )
@@ -117,7 +120,7 @@ def main() -> None:
             settings,
             max_concurrency=max(1, args.max_concurrency),
         )
-    result = run_analysis_job(job_id, settings=settings)
+    result = run_analysis_job(job_id, settings=settings, operator_run=True)
     print(
         "analysis completed; "
         f"removed_existing={result['persistence']['removed_existing']}; "

@@ -4,6 +4,8 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from mystery_atlas_analyzer.book_budget import BudgetError
 
 from . import models  # noqa: F401
 from .analysis_dispatch import (
@@ -13,7 +15,7 @@ from .analysis_dispatch import (
 from .config import get_settings
 from .database import Base, engine, ensure_development_columns
 from .retrieval_index import warm_indexes
-from .routers import admin, analysis, assistant, auth, feedback, imports, library, public
+from .routers import admin, analysis, assistant, auth, feedback, imports, library, points, public
 
 settings = get_settings()
 
@@ -49,6 +51,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.exception_handler(BudgetError)
+async def billing_error(request, exc):
+    return JSONResponse({"detail": str(exc)}, status_code=402)
+
+
+app.include_router(points.router, prefix="/api/v1")
 app.include_router(assistant.router, prefix="/api/v1")
 app.include_router(public.router, prefix="/api/v1")
 app.include_router(analysis.router, prefix="/api/v1")

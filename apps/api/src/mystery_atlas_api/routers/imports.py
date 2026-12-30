@@ -4,11 +4,20 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile, status
+from mystery_atlas_analyzer.points import Meter, finish, reserve
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, load_only
 
+from ..analysis_budget import (
+    account,
+    check_import_budget,
+    clear_analysis_result,
+    estimate_chapters,
+    fund_book,
+    model_settings,
+)
 from ..analysis_dispatch import schedule_analysis
-from ..book_metadata import suggest_book_metadata
+from ..book_metadata import fallback_metadata, suggest_book_metadata
 from ..book_structure import (
     apply_parsed_book,
     apply_reviewed_structure,
@@ -75,12 +84,32 @@ def parse_import_job(import_id: str) -> None:
                 book_import.source_format,
                 book_import.original_name,
             )
+            estimate = estimate_chapters(parsed.chapters)
+            book_import.analysis_estimate = estimate.summary()
+            book_import.chapter_count = estimate.chapters
             book_import.stage = "detecting_metadata"
             book_import.progress = 80
             apply_parsed_book(book_import, parsed)
             session.commit()
 
-            metadata = suggest_book_metadata(parsed)
+            # Local metadata is always available. Only enrich when this reader can run the book.
+            metadata = fallback_metadata(parsed)
+            user = session.get(User, book_import.user_id)
+            if user and user.is_active:
+                w = account(session, user)
+                if w.verified and (w.personal or w.free + w.paid >= estimate.summary()["points"]):
+                    token = reserve(
+                        session, w, "metadata", "书籍信息识别", 0, reference=book_import.id
+                    )
+                    config = model_settings(session, token)
+                    session.commit()
+                    try:
+                        metadata = suggest_book_metadata(
+                            parsed, config, meter=Meter(session.get_bind(), token)
+                        )
+                    finally:
+                        finish(session.get_bind(), token, True)
+
             book_import.detected_title = metadata.title
             book_import.detected_author = metadata.author
             book_import.publisher = metadata.publisher
@@ -97,6 +126,7 @@ def parse_import_job(import_id: str) -> None:
             book_import.progress = 100
             session.commit()
         except Exception as exc:
+            session.rollback()
             book_import.status = "failed"
             book_import.stage = "failed"
             book_import.error = str(exc)[:1000]
@@ -116,14 +146,17 @@ async def create_import(
     if source_format is None:
         raise HTTPException(status_code=415, detail="仅支持 EPUB、TXT 和 PDF")
 
+    from .points import limit
+
+    w = account(session, user)
+    if not w.verified:
+        raise HTTPException(403, "请先在点数与模型中验证邮箱。")
+    limit(session, "upload:" + user.id, 30)
+    session.commit()
     settings = get_settings()
     target_dir = Path(settings.upload_dir) / user.id
     target_dir.mkdir(parents=True, exist_ok=True)
     target = target_dir / f"{uuid4()}{suffix}"
-    maximum = min(settings.max_upload_mb, user.upload_quota_mb) * 1024 * 1024
-    used = session.scalar(
-        select(func.coalesce(func.sum(BookImport.size_bytes), 0)).where(BookImport.user_id == user.id)
-    ) or 0
     size = 0
     digest = hashlib.sha256()
 
@@ -131,13 +164,8 @@ async def create_import(
         with target.open("wb") as output:
             while chunk := await file.read(1024 * 1024):
                 size += len(chunk)
-                if size > settings.max_upload_mb * 1024 * 1024:
-                    raise HTTPException(
-                        status_code=413,
-                        detail=f"文件不能超过 {settings.max_upload_mb} MB",
-                    )
-                if used + size > maximum:
-                    raise HTTPException(status_code=413, detail="个人存储额度不足")
+                if size > user.upload_quota_mb * 1024**2:
+                    raise HTTPException(413, "文件超过个人存储额度。")
                 digest.update(chunk)
                 output.write(chunk)
     except Exception:
@@ -146,6 +174,14 @@ async def create_import(
     finally:
         await file.close()
 
+    account(session, user)
+    used = (
+        session.scalar(select(func.sum(BookImport.size_bytes)).where(BookImport.user_id == user.id))
+        or 0
+    )
+    if used + size > user.upload_quota_mb * 1024**2:
+        target.unlink(missing_ok=True)
+        raise HTTPException(413, "个人存储空间不足。")
     book_import = BookImport(
         user_id=user.id,
         original_name=filename,
@@ -172,7 +208,8 @@ def finalize_import(
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ) -> BookImport:
-    book_import = session.get(BookImport, import_id)
+    account(session, user)
+    book_import = session.get(BookImport, import_id, with_for_update=True)
     if book_import is None or book_import.user_id != user.id:
         raise HTTPException(status_code=404, detail="导入记录不存在")
     if book_import.status != "completed":
@@ -194,9 +231,7 @@ def finalize_import(
     if isbn:
         duplicate_conditions.append(Edition.isbn == isbn)
     public_duplicate = session.scalar(
-        select(Edition)
-        .where(Edition.visibility == "public")
-        .where(or_(*duplicate_conditions))
+        select(Edition).where(Edition.visibility == "public").where(or_(*duplicate_conditions))
     )
     if public_duplicate is not None:
         duplicate_work = session.get(Work, public_duplicate.work_id)
@@ -290,22 +325,20 @@ def finalize_import(
         edition_id=edition.id,
         track="full",
         stage=(
-            "structure_review"
-            if book_import.structure_requires_review
-            else "source_validation"
+            "structure_review" if book_import.structure_requires_review else "source_validation"
         ),
-        status=(
-            "waiting_structure_review"
-            if book_import.structure_requires_review
-            else "queued"
-        ),
+        status=("waiting_structure_review" if book_import.structure_requires_review else "queued"),
         progress=0,
         structure_version=book_import.structure_version,
     )
     session.add(analysis_job)
     session.flush()
     if not book_import.structure_requires_review:
-        schedule_analysis(analysis_job, background_tasks, get_settings())
+        schedule_analysis(
+            analysis_job,
+            background_tasks,
+            fund_book(session, user, analysis_job, book_import, request),
+        )
 
     book_import.detected_title = title
     book_import.detected_author = author
@@ -337,7 +370,8 @@ def review_import_structure(
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ) -> BookImport:
-    book_import = session.get(BookImport, import_id)
+    account(session, user)
+    book_import = session.get(BookImport, import_id, with_for_update=True)
     if book_import is None or book_import.user_id != user.id:
         raise HTTPException(status_code=404, detail="导入记录不存在")
     if book_import.status != "completed":
@@ -353,10 +387,9 @@ def review_import_structure(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    check_import_budget(book_import)
     book_import.stage = (
-        "ready_for_analysis"
-        if book_import.finalized_at is not None
-        else "awaiting_confirmation"
+        "ready_for_analysis" if book_import.finalized_at is not None else "awaiting_confirmation"
     )
     if book_import.edition_id is not None:
         edition = session.get(Edition, book_import.edition_id)
@@ -376,8 +409,8 @@ def review_import_structure(
         )
         if job is not None:
             job.structure_version = book_import.structure_version
-            job.result_summary = {}
-            schedule_analysis(job, background_tasks, get_settings())
+            clear_analysis_result(session, job)
+            schedule_analysis(job, background_tasks, fund_book(session, user, job, book_import))
         work = session.get(Work, edition.work_id)
         if work is not None:
             work.status = "analyzing"
@@ -395,7 +428,7 @@ def list_imports(
     user: User = Depends(get_current_user),
     session: Session = Depends(get_session),
 ) -> list[BookImport]:
-    return list(
+    records = list(
         session.scalars(
             select(BookImport)
             .options(
@@ -418,6 +451,7 @@ def list_imports(
                     BookImport.work_id,
                     BookImport.edition_id,
                     BookImport.chapter_count,
+                    BookImport.analysis_estimate,
                     BookImport.language,
                     BookImport.parser_version,
                     BookImport.structure_version,
@@ -432,6 +466,19 @@ def list_imports(
             .order_by(BookImport.created_at.desc())
         )
     )
+
+    # Backfill only pending pre-points imports, never load every archived book.
+    missing = [
+        record
+        for record in records
+        if record.stage == "awaiting_confirmation"
+        and not (record.analysis_estimate or {}).get("points")
+    ]
+    for record in missing:
+        check_import_budget(record)
+    if missing:
+        session.commit()
+    return records
 
 
 @router.get("/{import_id}/structure", response_model=BookImportStructureResponse)

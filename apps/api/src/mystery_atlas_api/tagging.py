@@ -59,7 +59,10 @@ def suggest_book_tags(
         },
         ensure_ascii=False,
     ).encode()
-    headers = {"Content-Type": "application/json"}
+    headers = {
+        "Content-Type": "application/json",
+        "User-Agent": "mystery-atlas/1.0",
+    }
     if current_settings.ai_api_key:
         headers["Authorization"] = f"Bearer {current_settings.ai_api_key}"
     request = Request(

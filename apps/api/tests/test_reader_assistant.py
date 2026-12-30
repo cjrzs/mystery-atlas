@@ -119,10 +119,14 @@ def api(tmp_path, monkeypatch):
         with Session(engine) as db:
             yield db
 
+    from mystery_atlas_analyzer.book_budget import BudgetError
+    from mystery_atlas_api.main import billing_error
     app = FastAPI()
+    app.add_exception_handler(BudgetError,billing_error)
     for module in (assistant, public, library):
         app.include_router(module.router)
     app.dependency_overrides[get_session] = session
+    monkeypatch.setattr(get_settings(), "allow_guest_ai", True)
     monkeypatch.setattr(get_settings(), "ai_base_url", "https://example.invalid")
     monkeypatch.setattr(get_settings(), "ai_reading_model", "test")
     calls = []
@@ -1378,3 +1382,32 @@ def test_full_truth_retains_checked_calculation_through_review_and_hides_on_exit
     saved = api.post("/assistant/history/open",json={**truth,"id":rows[-1]["id"]}).json()
     assert "2 + 2 = 4" in str(saved)
     assert api.post("/assistant/history/open",json=history_scope(id=rows[-1]["id"])).status_code == 404
+
+
+def test_points_charge_per_exchange_and_release_when_answer_fails(api,monkeypatch):
+    from mystery_atlas_analyzer.points import PointWallet
+    api.app.dependency_overrides[get_optional_user] = lambda: User(id="reader")
+    body=payload("mine",item_id="mine",model_source="platform")
+    async def metered(client,settings,prompt,data,limit):
+        settings._point_meter.add({"prompt_tokens":1000,"completion_tokens":0,"estimated_cny":0.002})
+        if prompt==assistant_model.CHECK:
+            yield "YES"
+        else:
+            yield '{"text":"小芸拿着绿伞。","refs":[2]}\n'
+    monkeypatch.setattr(assistant_model,"generate",metered)
+    response=api.post("/assistant",json=body)
+    answer=json.loads(list(response.iter_lines())[-1])
+    assert answer["type"]=="done" and answer["points"]==1
+    async def fail(*args):
+        raise TimeoutError
+        yield ""
+    monkeypatch.setattr(assistant_model,"generate",fail)
+    error=api.post("/assistant",json=body)
+    assert json.loads(list(error.iter_lines())[-1])["type"]=="error"
+    with api.session_factory() as db:
+        w=db.get(PointWallet,"reader")
+        assert w.free==2999
+        w.free=0
+        db.commit()
+    assert api.post("/assistant",json={**body,"model_source":"personal"}).status_code==409
+    assert api.post("/assistant",json=body).status_code==402

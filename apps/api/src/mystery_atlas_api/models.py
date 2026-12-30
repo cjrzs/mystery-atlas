@@ -231,6 +231,7 @@ class AnalysisJob(TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(32), default="queued", index=True)
     progress: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(Text)
+    budget_micro_cny: Mapped[int | None] = mapped_column(Integer)
     result_summary: Mapped[dict] = mapped_column(JSON, default=dict)
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     current_call_id: Mapped[str | None] = mapped_column(String(36))
@@ -264,6 +265,7 @@ class BookImport(TimestampMixin, Base):
     progress: Mapped[int] = mapped_column(Integer, default=0)
     detected_title: Mapped[str | None] = mapped_column(String(500))
     detected_tags: Mapped[list[str]] = mapped_column(JSON, default=list)
+    analysis_estimate: Mapped[dict | None] = mapped_column(JSON)
     chapter_count: Mapped[int] = mapped_column(Integer, default=0)
     chapters: Mapped[list] = mapped_column(JSON, default=list)
     language: Mapped[str | None] = mapped_column(String(40))
@@ -405,3 +407,14 @@ class AssistantUsage(TimestampMixin, Base):
     estimated: Mapped[bool] = mapped_column()
     calls: Mapped[list] = mapped_column(JSON)
     retrieval: Mapped[dict] = mapped_column(JSON)
+
+
+class AnalysisCheckpointItem(Base):
+    __tablename__ = "analysis_checkpoint_items"
+
+    job_id: Mapped[str] = mapped_column(
+        ForeignKey("analysis_jobs.id", ondelete="CASCADE"), primary_key=True
+    )
+    section: Mapped[str] = mapped_column(String(64), primary_key=True)
+    item_key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    payload: Mapped[str] = mapped_column(Text)

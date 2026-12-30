@@ -19,7 +19,7 @@ export type ReadingScope = {
 };
 
 export async function streamAnswer(
-  input: ReadingScope & { question: string; grant?: string; conversation?: string },
+  input: ReadingScope & { question: string; model_source?: string; grant?: string; conversation?: string },
   signal: AbortSignal,
   append: (part: AnswerPart) => void,
 ): Promise<{ conversation: string; id: string; turn_id: string }> {

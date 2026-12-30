@@ -1,11 +1,11 @@
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from mystery_atlas_analyzer.pipeline import ANALYSIS_STAGES
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from mystery_atlas_analyzer.pipeline import ANALYSIS_STAGES
-
+from ..analysis_budget import fund_book
 from ..analysis_dispatch import schedule_analysis
 from ..database import get_session
 from ..models import AnalysisJob, Edition, Feedback, User, Work
@@ -74,6 +74,7 @@ def create_analysis_job(
     work_id: str,
     request: AnalysisJobRequest,
     background_tasks: BackgroundTasks,
+    user: User = Depends(require_admin),
     session: Session = Depends(get_session),
 ) -> AnalysisJobResponse:
     work = session.get(Work, work_id)
@@ -93,7 +94,7 @@ def create_analysis_job(
         )
         session.add(job)
         jobs.append(job)
-        schedule_analysis(job, background_tasks)
+        schedule_analysis(job, background_tasks,fund_book(session,user,job))
     session.commit()
     return AnalysisJobResponse(
         job_id=jobs[0].id,
